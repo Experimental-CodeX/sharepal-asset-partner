@@ -1239,6 +1239,7 @@ tbody tr:hover td { background: #f9faff; }
             <label style="font-size:10px">Or pick a specific due date</label>
             <input type="date" id="bp-date-filter" onchange="onBulkPayoutDateChange()" />
           </div>
+          <button class="btn-agr ghost" id="bp-tomorrow" onclick="setBulkPayoutTomorrow()" title="Payouts due tomorrow">Tomorrow</button>
           <button class="btn-agr ghost" id="bp-date-clear" style="display:none" onclick="clearBulkPayoutDateFilter()">Reset to overdue &amp; due today</button>
         </div>
 
@@ -5160,10 +5161,18 @@ function openBulkPayoutModal() {
   document.getElementById("bp-date-clear").style.display = "none";
   document.getElementById("bp-view-label").textContent = "Overdue & due today";
   document.getElementById("bp-future-note").style.display = "none";
+  setBpQuickActive(false);
 
   refreshBulkPayoutRows();
   document.getElementById("bulk-payout-modal-bg").style.display = "block";
   document.body.style.overflow = "hidden";
+}
+
+function setBpQuickActive(on) {
+  const b = document.getElementById("bp-tomorrow");
+  if (!b) return;
+  b.classList.toggle("primary", !!on);
+  b.classList.toggle("ghost", !on);
 }
 
 function onBulkPayoutDateChange() {
@@ -5176,12 +5185,29 @@ function onBulkPayoutDateChange() {
     document.getElementById("bp-view-label").textContent = fmtDate(picked);
     document.getElementById("bp-date-clear").style.display = "inline-flex";
     document.getElementById("bp-future-note").style.display = picked > today ? "flex" : "none";
+    const tm = new Date(today); tm.setDate(tm.getDate() + 1);
+    setBpQuickActive(BP_SELECTED_DATE === toLocalYMD(tm));
   } else {
     document.getElementById("bp-view-label").textContent = "Overdue & due today";
     document.getElementById("bp-date-clear").style.display = "none";
     document.getElementById("bp-future-note").style.display = "none";
+    setBpQuickActive(false);
   }
   refreshBulkPayoutRows();
+}
+
+// Tomorrow, without anyone having to work out the date — which is most of what
+// the date picker was being used for, since batches are usually prepared the
+// day before.
+//
+// Built from a local date, not a UTC one: in IST an evening click would land on
+// the wrong day if this went through toISOString().
+function setBulkPayoutTomorrow() {
+  const t = new Date();
+  t.setHours(0, 0, 0, 0);
+  t.setDate(t.getDate() + 1);          // handles month and year ends on its own
+  document.getElementById("bp-date-filter").value = toLocalYMD(t);
+  onBulkPayoutDateChange();
 }
 
 function clearBulkPayoutDateFilter() {
