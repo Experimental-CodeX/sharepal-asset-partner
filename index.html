@@ -515,6 +515,13 @@ tbody tr:hover td { background: #f9faff; }
             </span>
             <span class="ti-count" id="tools-sync-count" hidden></span>
           </button>
+          <button class="tools-item" role="menuitem" onclick="pickTool('export')">
+            <span class="ti-icon">⬇️</span>
+            <span class="ti-text">
+              <span class="ti-title">Export data</span>
+              <span class="ti-sub">Fundings, payouts, partner totals</span>
+            </span>
+          </button>
           <button class="tools-item" role="menuitem" onclick="pickTool('team')">
             <span class="ti-icon">👥</span>
             <span class="ti-text">
@@ -866,6 +873,48 @@ tbody tr:hover td { background: #f9faff; }
     </div>
 
     <!-- ── PARTNER PAYOUT MODAL ── -->
+    <!-- ── EXPORT (admin only) ── -->
+    <div id="export-modal-bg" style="display:none;position:fixed;inset:0;background:rgba(3,13,49,0.55);z-index:130;overflow-y:auto;padding:32px 16px" onclick="closeExportModal(event)">
+      <div style="background:#fff;border-radius:18px;max-width:820px;margin:0 auto;overflow:hidden" onclick="event.stopPropagation()">
+        <div style="padding:20px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+          <div style="font-size:17px;font-weight:800">⬇️ Export data</div>
+          <button onclick="closeExportModal()" style="background:none;border:none;font-size:22px;cursor:pointer;color:var(--muted);line-height:1">×</button>
+        </div>
+        <div style="padding:20px 24px;max-height:66vh;overflow-y:auto">
+          <div id="xp-reports" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px"></div>
+
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
+            <div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:5px">From</label>
+              <input type="date" id="xp-from" onchange="refreshExportPreview()" style="padding:8px 10px;border:1px solid var(--border);border-radius:7px;font-size:13px"></div>
+            <div><label style="display:block;font-size:12px;font-weight:700;margin-bottom:5px">To</label>
+              <input type="date" id="xp-to" onchange="refreshExportPreview()" style="padding:8px 10px;border:1px solid var(--border);border-radius:7px;font-size:13px"></div>
+            <div id="xp-basis-wrap" style="display:none">
+              <label style="display:block;font-size:12px;font-weight:700;margin-bottom:5px">Date to filter on</label>
+              <select id="xp-basis" onchange="refreshExportPreview()" style="padding:8px 10px;border:1px solid var(--border);border-radius:7px;font-size:13px">
+                <option value="due">Due date</option>
+                <option value="paid">Paid date</option>
+              </select></div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px" id="xp-presets"></div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <div style="font-size:13px;font-weight:800">Columns</div>
+            <button class="team-act" onclick="resetExportColumns()">Reset to default</button>
+          </div>
+          <div id="xp-columns"></div>
+
+          <div id="xp-preview" style="margin-top:18px;padding:11px 13px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:13px"></div>
+          <div id="xp-future" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#eef2f8;border:1px solid var(--border);font-size:12px;color:var(--muted)"></div>
+          <div id="xp-warn" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#fff8e6;border:1px solid #f0d9a0;font-size:12px;color:#7a5800"></div>
+
+          <div style="display:flex;gap:10px;margin-top:18px">
+            <button id="xp-go" onclick="runExport()" style="flex:1;padding:11px;background:var(--navy,#030d31);color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer">Download spreadsheet</button>
+            <button onclick="closeExportModal()" style="padding:11px 18px;background:#fff;border:1.5px solid var(--border);border-radius:8px;font-size:14px;font-weight:700;cursor:pointer">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ── PLATFORM SYNC ── -->
     <div id="sync-modal-bg" style="display:none;position:fixed;inset:0;background:rgba(3,13,49,0.55);z-index:130;overflow-y:auto;padding:32px 16px" onclick="closeSyncModal(event)">
       <div style="background:#fff;border-radius:18px;max-width:760px;margin:0 auto;overflow:hidden" onclick="event.stopPropagation()">
@@ -2093,6 +2142,12 @@ async function api(params) {
         return data || { ok: false, error: "No response from the server." };
       }
 
+      case "logExport":       return await _rpc("log_export", {
+                                 p_report: params.report, p_from: params.from || "",
+                                 p_to: params.to || "", p_columns: params.columns || [],
+                                 p_row_count: params.rowCount || 0,
+                                 p_sensitive: params.sensitive || [] });
+
       case "listUsers":       return await _rpc("admin_list_users", {});
       case "setPin":          return await _rpc("admin_set_pin",    { p_username: params.username, p_pin: params.pin });
       case "unlockUser":      return await _rpc("admin_unlock_user",{ p_username: params.username });
@@ -2805,6 +2860,7 @@ async function submitProcessed(key) {
     if (res.ok) {
       showToast(reconciliationFlag ? "Marked as processed — amount differs from expected, flagged for review ⚠️" : "Payout marked as processed ✓");
       await refreshData();
+      await pushPayoutIfProcessed(key);
     } else {
       showToast(res.error || "Failed to save", "error");
       btn.disabled = false;
@@ -3470,6 +3526,393 @@ async function submitTdsSettings() {
   showToast("TDS settings saved for everyone ✓");
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// EXPORT (admin only)
+//
+// Three reports, a date range, and a column picker.
+//
+// Everything here is built from data already loaded and already computed —
+// ALL_PARTNERS, ALL_PAYOUTS and TDS_LEDGERS. Nothing is recalculated. That
+// matters: a second TDS implementation living in the export would drift away
+// from the one on screen, and the first you'd know about it is a mismatch with
+// something already filed.
+// ════════════════════════════════════════════════════════════════════════════
+
+const EXPORT_DEFS = {
+
+  // ── One row per funding deal ──
+  fundings: {
+    label: "Fundings",
+    hint: "One row per deal, by investment date",
+    dateLabel: "Investment date",
+    columns: [
+      { key: "investDate",   label: "Investment Date", group: "Deal",    def: true,  v: d => fmtDateCell(d.investDate) },
+      { key: "name",         label: "Partner Name",    group: "Deal",    def: true,  v: d => d.name },
+      { key: "afpId",        label: "AFP ID",          group: "Deal",    def: true,  v: d => d.afpId || d.id },
+      { key: "phone",        label: "Phone Number",    group: "Contact", def: true,  v: d => d.phone },
+      { key: "email",        label: "Email",           group: "Contact", def: true,  v: d => d.email },
+      { key: "invested",     label: "Amount Invested", group: "Money",   def: true,  v: d => num(d.invested) },
+      { key: "tenure",       label: "Tenure (months)", group: "Deal",    def: true,  v: d => num(d.tenure) },
+      { key: "model",        label: "Payout Model",    group: "Deal",    def: true,  v: d => d.model },
+      { key: "payType",      label: "Payout Type",     group: "Deal",    def: true,  v: d => d.payType },
+      { key: "monthly",      label: "Payout Amount",   group: "Money",   def: true,  v: d => num(d.monthly) },
+      { key: "totalPayout",  label: "Total Payout",    group: "Money",   def: false, v: d => num(d.totalPayout) },
+      { key: "txnId",        label: "Transaction ID",  group: "Deal",    def: false, v: d => d.txnId },
+      { key: "source",       label: "Source",          group: "Deal",    def: false, v: d => d.source },
+      { key: "bankName",     label: "Bank Name",       group: "Bank",    def: false, v: d => d.bankName },
+      { key: "assetNames",   label: "Asset Names",     group: "Assets",  def: false, v: d => d.assetNames },
+      { key: "assetSerials", label: "Asset Serials",   group: "Assets",  def: false, v: d => d.assetSerials },
+      { key: "assetValues",  label: "Asset Values",    group: "Assets",  def: false, v: d => d.assetValues },
+      { key: "agreement",    label: "Agreement Status", group: "Deal",   def: false,
+        v: d => (ALL_AGREEMENTS.find(a => a.partnerId === d.id) || {}).agreementStatus || "Not Drafted" },
+      { key: "paidToDate",   label: "Payouts Processed", group: "Money", def: false,
+        v: d => ALL_PAYOUTS.filter(p => p.partnerId === d.id && getComputedStatus(p) === "processed").length },
+      // Sensitive — off by default, and including them is recorded
+      { key: "pan",         label: "PAN",            group: "Sensitive", def: false, sensitive: true, v: d => d.pan },
+      { key: "aadhaar",     label: "Aadhaar",        group: "Sensitive", def: false, sensitive: true, v: d => d.aadhaar },
+      { key: "address",     label: "Address",        group: "Sensitive", def: false, sensitive: true, v: d => d.address },
+      { key: "bankAccount", label: "Bank Account",   group: "Sensitive", def: false, sensitive: true, v: d => txtCell(d.bankAccount) },
+      { key: "ifsc",        label: "IFSC",           group: "Sensitive", def: false, sensitive: true, v: d => d.ifsc },
+    ],
+    build(from, to) {
+      return ALL_PARTNERS
+        .filter(d => inRange(d.investDate, from, to))
+        .sort((a, b) => String(a.investDate).localeCompare(String(b.investDate)));
+    },
+  },
+
+  // ── One row per payout, with the TDS figures from the ledger ──
+  payouts: {
+    label: "Payouts",
+    hint: "One row per payout, with TDS",
+    dateLabel: "Due date, or paid date",
+    hasDateBasis: true,
+    columns: [
+      { key: "dueDate",    label: "Due Date",       group: "Payout",  def: true,  v: e => fmtDateCell(e.dueDate) },
+      { key: "paidDate",   label: "Paid Date",      group: "Payout",  def: true,  v: e => fmtDateCell(e.paidDate) },
+      { key: "name",       label: "Partner Name",   group: "Payout",  def: true,  v: e => e.dealName },
+      { key: "afpId",      label: "AFP ID",         group: "Payout",  def: true,  v: e => e.afpId },
+      { key: "payoutNum",  label: "Payout No.",     group: "Payout",  def: true,  v: e => num(e.payoutNum) },
+      { key: "ofTotal",    label: "Of Total",       group: "Payout",  def: false, v: e => num(e.totalPayouts) },
+      { key: "fy",         label: "Financial Year", group: "Payout",  def: true,  v: e => e.fy },
+      { key: "interest",   label: "Interest",       group: "Money",   def: true,  v: e => num(round2(e.interest)) },
+      { key: "principal",  label: "Principal",      group: "Money",   def: false, v: e => num(round2(e.principal)) },
+      { key: "gross",      label: "Gross Payment",  group: "Money",   def: true,  v: e => num(round2(e.payment)) },
+      { key: "tds",        label: "TDS",            group: "Money",   def: true,  v: e => num(e.tdsAmount) },
+      { key: "net",        label: "Net Payable",    group: "Money",   def: true,  v: e => num(round2(e.netPayout)) },
+      { key: "amountPaid", label: "Amount Actually Paid", group: "Money", def: true,
+        v: e => (e.processedAmount == null ? "" : num(e.processedAmount)) },
+      { key: "status",     label: "Status",         group: "Payout",  def: true,  v: e => e.status },
+      { key: "txn",        label: "Transaction ID", group: "Payout",  def: true,  v: e => txtCell(e.transactionId) },
+      { key: "markedBy",   label: "Marked By",      group: "Payout",  def: false, v: e => e.markedBy },
+      { key: "note",       label: "Note",           group: "Payout",  def: false, v: e => e.note },
+      { key: "review",     label: "Needs Review",   group: "Payout",  def: false, v: e => e.needsReview ? "Yes" : "" },
+      { key: "phone",      label: "Phone Number",   group: "Contact", def: false, v: e => e.phone },
+      { key: "email",      label: "Email",          group: "Contact", def: false, v: e => e.email },
+      { key: "pan",         label: "PAN",          group: "Sensitive", def: false, sensitive: true, v: e => e.pan },
+      { key: "bankAccount", label: "Bank Account", group: "Sensitive", def: false, sensitive: true, v: e => txtCell(e.bankAccount) },
+      { key: "ifsc",        label: "IFSC",         group: "Sensitive", def: false, sensitive: true, v: e => e.ifsc },
+    ],
+    build(from, to, basis) {
+      const byDeal = {};
+      ALL_PARTNERS.forEach(d => { byDeal[d.id] = d; });
+      const out = [];
+      Object.values(PARTNER_GROUPS).forEach(g => {
+        (TDS_LEDGERS[g.key] || []).forEach(e => {
+          const p = ALL_PAYOUTS.find(x => x.partnerId === e.dealId && x.payoutNum === e.payoutNum) || {};
+          const d = byDeal[e.dealId] || {};
+          const paidDate = p.markedAt ? String(p.markedAt).slice(0, 10) : "";
+          const basisDate = (basis === "paid") ? paidDate : e.dueDate;
+          if (!inRange(basisDate, from, to)) return;
+          out.push({ ...e, paidDate,
+            transactionId: p.transactionId || "", markedBy: p.markedBy || "", note: p.note || "",
+            phone: d.phone || "", email: d.email || "", pan: d.pan || "",
+            bankAccount: d.bankAccount || "", ifsc: d.ifsc || "" });
+        });
+      });
+      const k = (basis === "paid") ? "paidDate" : "dueDate";
+      return out.sort((a, b) => String(a[k]).localeCompare(String(b[k])) || String(a.dealName).localeCompare(String(b.dealName)));
+    },
+  },
+
+  // ── One row per person per financial year ──
+  // What Form 26Q wants: how much interest went to one PAN in one year, and
+  // how much tax was taken off it.
+  partners: {
+    label: "Partner summary",
+    hint: "One row per person per financial year",
+    dateLabel: "Payout due date",
+    columns: [
+      { key: "name",      label: "Partner Name",    group: "Partner", def: true, v: r => r.name },
+      { key: "fy",        label: "Financial Year",  group: "Partner", def: true, v: r => r.fy },
+      { key: "deals",     label: "Number of Deals", group: "Partner", def: true, v: r => num(r.deals) },
+      { key: "invested",  label: "Total Invested",  group: "Money",   def: true, v: r => num(r.invested) },
+      { key: "payouts",   label: "Payouts in Year", group: "Money",   def: true, v: r => num(r.n) },
+      { key: "interest",  label: "Interest (scheduled)", group: "Money", def: true, v: r => num(round2(r.interest)) },
+      { key: "tds",       label: "TDS (scheduled)",      group: "Money", def: true, v: r => num(r.tds) },
+      { key: "net",       label: "Net (scheduled)",      group: "Money", def: true, v: r => num(round2(r.net)) },
+      { key: "paidN",     label: "Payouts Processed",    group: "Actual", def: true, v: r => num(r.paidN) },
+      { key: "paidInterest", label: "Interest (processed)", group: "Actual", def: true, v: r => num(round2(r.paidInterest)) },
+      { key: "paidTds",   label: "TDS (processed)",      group: "Actual", def: true, v: r => num(r.paidTds) },
+      { key: "paidAmount",label: "Amount Actually Paid", group: "Actual", def: true, v: r => num(round2(r.paidAmount)) },
+      { key: "threshold", label: "FY Threshold",    group: "Partner", def: false, v: r => num(r.threshold) },
+      { key: "crossed",   label: "Threshold Crossed", group: "Partner", def: false, v: r => r.crossed ? "Yes" : "No" },
+      { key: "review",    label: "Rows Needing Review", group: "Actual", def: false, v: r => num(r.review) },
+      { key: "email",     label: "Email",           group: "Contact", def: false, v: r => r.email },
+      { key: "phone",     label: "Phone Number",    group: "Contact", def: false, v: r => r.phone },
+      { key: "pan",       label: "PAN",             group: "Sensitive", def: false, sensitive: true, v: r => r.pan },
+    ],
+    build(from, to) {
+      const out = [];
+      Object.values(PARTNER_GROUPS).forEach(g => {
+        const byFY = {};
+        (TDS_LEDGERS[g.key] || []).forEach(e => {
+          if (!inRange(e.dueDate, from, to)) return;
+          const f = byFY[e.fy] || (byFY[e.fy] = {
+            name: g.name, fy: e.fy, deals: g.deals.length,
+            invested: g.deals.reduce((a, d) => a + (d.invested || 0), 0),
+            n: 0, interest: 0, tds: 0, net: 0,
+            paidN: 0, paidInterest: 0, paidTds: 0, paidAmount: 0, review: 0,
+            threshold: e.fyThreshold, crossed: e.fyCrossesThreshold,
+            email: (g.deals[0] || {}).email || "", phone: (g.deals[0] || {}).phone || "",
+            pan: (g.deals.find(d => d.pan) || {}).pan || "",
+          });
+          f.n++; f.interest += e.interest; f.tds += e.tdsAmount; f.net += e.netPayout;
+          if (e.status === "processed") {
+            f.paidN++; f.paidInterest += e.interest; f.paidTds += e.tdsAmount;
+            f.paidAmount += (e.processedAmount != null ? e.processedAmount : e.netPayout);
+            if (e.needsReview) f.review++;
+          }
+        });
+        Object.values(byFY).forEach(f => out.push(f));
+      });
+      return out.sort((a, b) => String(a.name).localeCompare(String(b.name)) || String(a.fy).localeCompare(String(b.fy)));
+    },
+  },
+};
+
+// ── helpers ──
+function num(v) { const n = Number(v); return isNaN(n) ? "" : n; }
+function round2(v) { return Math.round((Number(v) || 0) * 100) / 100; }
+// Account numbers and long references must stay text, or a spreadsheet turns
+// them into numbers and loses the leading zeros — the exact damage we migrated
+// away from.
+function txtCell(v) { return v == null || v === "" ? "" : String(v); }
+function fmtDateCell(v) { return v ? String(v).slice(0, 10) : ""; }
+function inRange(d, from, to) {
+  if (!d) return !from && !to;
+  const s = String(d).slice(0, 10);
+  if (from && s < from) return false;
+  if (to && s > to) return false;
+  return true;
+}
+
+
+// ── Export screen ──
+let XP_REPORT = "fundings";
+let XP_COLS = {};   // report -> [column keys]
+
+const XP_PRESETS = [
+  // These end today, not at some future date, so what you get is what happened.
+  { label: "This financial year so far", range: () => [fyRange(0)[0], iso(new Date())] },
+  { label: "Last financial year",        range: () => fyRange(-1) },
+  { label: "This month so far",          range: () => {
+      const n = new Date();
+      return [iso(new Date(n.getFullYear(), n.getMonth(), 1)), iso(n)]; } },
+  { label: "Last month",                 range: () => {
+      const n = new Date();
+      return [iso(new Date(n.getFullYear(), n.getMonth() - 1, 1)),
+              iso(new Date(n.getFullYear(), n.getMonth(), 0))]; } },
+  { label: "Everything to date",         range: () => ["", iso(new Date())] },
+  // Only meaningful on Payouts by due date, where the schedule runs ahead
+  { label: "Whole financial year (incl. upcoming)", range: () => fyRange(0) },
+];
+function iso(d) { return d.toISOString().slice(0, 10); }
+function fyRange(offset) {
+  // Indian financial year: April to March
+  const n = new Date();
+  let start = n.getFullYear() + (n.getMonth() >= 3 ? 0 : -1);
+  start += offset;
+  return [`${start}-04-01`, `${start + 1}-03-31`];
+}
+
+function openExportModal() {
+  if (ROLE !== "admin") return;
+  try { XP_COLS = JSON.parse(localStorage.getItem("sp_export_cols") || "{}"); } catch (e) { XP_COLS = {}; }
+  // "To" defaults to TODAY, never the end of the financial year. A future end
+  // date silently turns any export into "everything from X onwards", which is
+  // indistinguishable from what you asked for when no later data exists yet.
+  const [f] = fyRange(0);
+  document.getElementById("xp-from").value = f;
+  document.getElementById("xp-to").value = iso(new Date());
+  document.getElementById("xp-presets").innerHTML = XP_PRESETS
+    .map((p, i) => `<button class="sync-chip" onclick="applyExportPreset(${i})">${p.label}</button>`).join("");
+  selectExportReport("fundings");
+  document.getElementById("export-modal-bg").style.display = "block";
+  document.body.style.overflow = "hidden";
+}
+function closeExportModal(ev) {
+  if (ev && ev.target !== ev.currentTarget) return;
+  document.getElementById("export-modal-bg").style.display = "none";
+  document.body.style.overflow = "";
+}
+function applyExportPreset(i) {
+  const [f, t] = XP_PRESETS[i].range();
+  document.getElementById("xp-from").value = f;
+  document.getElementById("xp-to").value = t;
+  refreshExportPreview();
+}
+
+function selectExportReport(key) {
+  XP_REPORT = key;
+  document.getElementById("xp-reports").innerHTML = Object.entries(EXPORT_DEFS)
+    .map(([k, d]) => `<button class="sync-chip${k === key ? " active" : ""}" data-key="${k}"
+        onclick="selectExportReport('${k}')" title="${d.hint}">${d.label}</button>`).join("");
+  document.getElementById("xp-basis-wrap").style.display =
+    EXPORT_DEFS[key].hasDateBasis ? "block" : "none";
+  if (!XP_COLS[key]) XP_COLS[key] = EXPORT_DEFS[key].columns.filter(c => c.def).map(c => c.key);
+  drawExportColumns();
+}
+
+function drawExportColumns() {
+  const def = EXPORT_DEFS[XP_REPORT];
+  const chosen = new Set(XP_COLS[XP_REPORT] || []);
+  const groups = [];
+  def.columns.forEach(c => {
+    let g = groups.find(x => x.name === c.group);
+    if (!g) groups.push(g = { name: c.group, cols: [] });
+    g.cols.push(c);
+  });
+  document.getElementById("xp-columns").innerHTML = groups.map(g => {
+    const sensitive = (g.name === "Sensitive");
+    return `<div style="margin-bottom:12px;${sensitive ? "border:1px solid #f0cdc9;background:#fdf6f5;border-radius:8px;padding:10px 12px" : ""}">
+      <div style="font-size:11px;font-weight:800;color:${sensitive ? "#9d2a20" : "var(--muted)"};margin-bottom:6px">
+        ${sensitive ? "Sensitive — these leave the system once exported" : g.name}
+      </div>
+      <div style="display:flex;gap:7px;flex-wrap:wrap">
+        ${g.cols.map(c => `<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;
+            background:#fff;border:1.5px solid ${chosen.has(c.key) ? "var(--navy,#030d31)" : "var(--border)"};
+            border-radius:7px;padding:5px 10px;cursor:pointer">
+          <input type="checkbox" ${chosen.has(c.key) ? "checked" : ""}
+                 onchange="toggleExportColumn('${c.key}')" style="margin:0">${c.label}</label>`).join("")}
+      </div></div>`;
+  }).join("");
+  refreshExportPreview();
+}
+
+function toggleExportColumn(key) {
+  const cur = new Set(XP_COLS[XP_REPORT] || []);
+  cur.has(key) ? cur.delete(key) : cur.add(key);
+  // keep the author's column order, not click order
+  XP_COLS[XP_REPORT] = EXPORT_DEFS[XP_REPORT].columns.filter(c => cur.has(c.key)).map(c => c.key);
+  try { localStorage.setItem("sp_export_cols", JSON.stringify(XP_COLS)); } catch (e) {}
+  drawExportColumns();
+}
+function resetExportColumns() {
+  XP_COLS[XP_REPORT] = EXPORT_DEFS[XP_REPORT].columns.filter(c => c.def).map(c => c.key);
+  try { localStorage.setItem("sp_export_cols", JSON.stringify(XP_COLS)); } catch (e) {}
+  drawExportColumns();
+}
+
+function currentExportSelection() {
+  const def = EXPORT_DEFS[XP_REPORT];
+  const chosen = new Set(XP_COLS[XP_REPORT] || []);
+  const cols = def.columns.filter(c => chosen.has(c.key));
+  const from = document.getElementById("xp-from").value;
+  const to   = document.getElementById("xp-to").value;
+  const basis = def.hasDateBasis ? document.getElementById("xp-basis").value : null;
+  return { def, cols, from, to, basis };
+}
+
+function refreshExportPreview() {
+  const { def, cols, from, to, basis } = currentExportSelection();
+  let rows = [];
+  try { rows = def.build(from, to, basis); } catch (e) { rows = []; }
+  const sens = cols.filter(c => c.sensitive);
+  document.getElementById("xp-preview").innerHTML =
+    `<b>${rows.length.toLocaleString("en-IN")}</b> row${rows.length === 1 ? "" : "s"} · ` +
+    `<b>${cols.length}</b> column${cols.length === 1 ? "" : "s"}` +
+    (from || to ? ` · ${from || "the beginning"} to ${to || "today"}` : " · all time") +
+    (def.hasDateBasis ? ` · by ${basis === "paid" ? "paid" : "due"} date` : "");
+  // A future end date is legitimate for a payout schedule and misleading for
+  // everything else. Either way, say what it means rather than let it pass.
+  const todayIso = iso(new Date());
+  const future = to && to > todayIso;
+  const futureEl = document.getElementById("xp-future");
+  if (future) {
+    const schedule = (XP_REPORT === "payouts" && basis !== "paid");
+    futureEl.style.display = "block";
+    futureEl.innerHTML = schedule
+      ? `The end date is in the future, so this includes <b>upcoming payouts not yet due</b> as well as past ones.`
+      : `The end date (<b>${to}</b>) is in the future. Nothing exists after today, so this is the same as `
+        + `exporting up to <b>${todayIso}</b> — and it will quietly pick up anything added between now and then `
+        + `if you run it again later.`;
+  } else {
+    futureEl.style.display = "none";
+  }
+
+  const warn = document.getElementById("xp-warn");
+  if (sens.length) {
+    warn.style.display = "block";
+    warn.innerHTML = `This file will contain <b>${sens.map(c => c.label).join(", ")}</b> for `
+      + `${rows.length.toLocaleString("en-IN")} row(s). Once downloaded it is outside every control in this tool — `
+      + `nothing here can restrict who opens it afterwards. Your name and these columns are recorded.`;
+  } else {
+    warn.style.display = "none";
+  }
+  document.getElementById("xp-go").disabled = (cols.length === 0 || rows.length === 0);
+}
+
+async function runExport() {
+  const { def, cols, from, to, basis } = currentExportSelection();
+  if (!cols.length) { showToast("Pick at least one column", "error"); return; }
+  const rows = def.build(from, to, basis);
+  if (!rows.length) { showToast("Nothing matches that date range", "error"); return; }
+
+  const btn = document.getElementById("xp-go");
+  btn.disabled = true; btn.textContent = "Preparing…";
+
+  try {
+    const aoa = [cols.map(c => c.label)];
+    rows.forEach(r => aoa.push(cols.map(c => { try { return c.v(r); } catch (e) { return ""; } })));
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = cols.map(c => ({ wch: Math.min(Math.max(c.label.length + 4, 12), 34) }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, def.label.slice(0, 31));
+
+    // A second sheet recording exactly what this file is. Once a spreadsheet
+    // has been emailed on, nobody can tell what range it covered — and a
+    // report of the wrong period looks identical to one of the right period.
+    const meta = [
+      ["Report",        def.label],
+      ["Period from",   from || "(no start date — everything before the end date)"],
+      ["Period to",     to   || "(no end date — everything after the start date)"],
+      ["Filtered on",   def.hasDateBasis ? (basis === "paid" ? "Paid date" : "Due date") : def.dateLabel],
+      ["Rows",          rows.length],
+      ["Columns",       cols.map(c => c.label).join(", ")],
+      ["Generated",     new Date().toLocaleString("en-IN")],
+      ["Generated by",  USERNAME || ""],
+    ];
+    const wsMeta = XLSX.utils.aoa_to_sheet(meta);
+    wsMeta["!cols"] = [{ wch: 16 }, { wch: 80 }];
+    XLSX.utils.book_append_sheet(wb, wsMeta, "About this export");
+    const name = `${XP_REPORT}_${from || "all"}_to_${to || "today"}.xlsx`;
+    XLSX.writeFile(wb, name);
+
+    // Recorded whether or not it contained anything sensitive
+    await api({ action: "logExport", report: XP_REPORT, from, to,
+                columns: cols.map(c => c.key), rowCount: rows.length,
+                sensitive: cols.filter(c => c.sensitive).map(c => c.key) });
+
+    showToast(`${rows.length.toLocaleString("en-IN")} row(s) exported ✓`);
+  } catch (e) {
+    showToast("Could not build the file: " + (e.message || e), "error");
+  } finally {
+    btn.disabled = false; btn.textContent = "Download spreadsheet";
+  }
+}
+
 // ── PLATFORM SYNC ──
 // When an agreement is signed here, the asset partner platform is told, using
 // the AFP ID as its order_id. Deals whose ID looks like 9886137629-A were
@@ -3532,6 +3975,7 @@ function pickTool(which) {
   closeToolsMenu();
   if (which === "sync") openSyncModal();
   if (which === "team") openTeamModal();
+  if (which === "export") openExportModal();
 }
 
 // Something that failed shouldn't go quiet just because the screen moved into
@@ -3606,6 +4050,26 @@ function describeReply(s) {
 function setSyncFilter(key) {
   SYNC_FILTER = key;
   drawSyncRows();
+}
+
+// Agreements have always pushed themselves the moment they are signed. This is
+// the same for a payout marked by hand. Payouts marked by RazorpayX are pushed
+// by the webhook instead, since no browser is involved in that path.
+async function pushPayoutIfProcessed(payoutKey) {
+  const p = ALL_PAYOUTS.find(x => x.key === payoutKey);
+  if (!p || getComputedStatus(p) !== "processed") return;
+  // No bank reference yet means there is nothing worth sending; it goes on its
+  // own once the UTR arrives.
+  if (!String(p.transactionId || "").trim()) return;
+  try {
+    const res = await api({ action: "pushSigned", dealId: payoutKey, event: "payout_processed" });
+    if (res.ok && res.failed > 0) {
+      showToast("Paid, but the platform didn't accept it — see Platform sync", "error");
+    }
+    if (ROLE === "admin") refreshSyncBadge();
+  } catch (e) {
+    showToast("Paid, but the platform could not be reached — see Platform sync", "error");
+  }
 }
 
 function openSyncModal() {
