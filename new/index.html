@@ -558,6 +558,9 @@ tbody tr:hover td { background: #f9faff; }
       <button class="tab active" id="tab-action" onclick="switchTab('action')">
         ⚡ Action needed <span class="tab-badge" id="badge-action">0</span>
       </button>
+      <button class="tab" id="tab-needspan" onclick="switchTab('needspan')">
+        ⚠️ Needs PAN <span class="tab-badge" id="badge-needspan">0</span>
+      </button>
       <button class="tab" id="tab-all" onclick="switchTab('all')">
         ☰ All payouts <span class="tab-badge zero" id="badge-all">0</span>
       </button>
@@ -573,6 +576,13 @@ tbody tr:hover td { background: #f9faff; }
       <button class="tab" id="tab-agreements" onclick="switchTab('agreements')">
         📄 Agreements <span class="tab-badge" id="badge-agreements">0</span>
       </button>
+    </div>
+
+    <!-- ── NEEDS PAN TAB ── -->
+    <div class="section" id="section-needspan">
+      <div id="needspan-conflicts"></div>
+      <div id="needspan-intro" style="font-size:13px;color:var(--muted);margin-bottom:14px;max-width:70ch"></div>
+      <div id="needspan-list"></div>
     </div>
 
     <!-- ── ACTION TAB ── -->
@@ -1173,7 +1183,8 @@ tbody tr:hover td { background: #f9faff; }
           <div class="agr-row">
             <div class="agr-field" style="flex:2">
               <label>Partner Name *</label>
-              <input type="text" id="ap-name" placeholder="e.g. Rahul Sharma" />
+              <input type="text" id="ap-name" placeholder="e.g. Rahul Sharma" autocomplete="off" />
+              <div id="ap-existing" style="display:none;margin-top:8px;background:#fff8e6;border:1px solid #f0d9a0;border-radius:8px;padding:10px 12px"></div>
             </div>
             <div class="agr-field">
               <label>AFP ID</label>
@@ -1247,7 +1258,11 @@ tbody tr:hover td { background: #f9faff; }
           <div class="agr-row">
             <div class="agr-field">
               <label>PAN</label>
-              <input type="text" id="ap-pan" placeholder="ABCDE1234F" />
+              <input type="text" id="ap-pan" placeholder="ABCDE1234F" autocomplete="off"
+                     oninput="this.value=this.value.toUpperCase()" />
+              <div style="font-size:10px;color:var(--muted);margin-top:3px">
+                Strongly recommended. Without one a higher TDS rate may apply and no Form 16A can be issued.
+              </div>
             </div>
             <div class="agr-field">
               <label>Aadhaar</label>
@@ -2249,6 +2264,10 @@ async function api(params) {
                                  p_to: params.to || "", p_columns: params.columns || [],
                                  p_row_count: params.rowCount || 0,
                                  p_sensitive: params.sensitive || [] });
+
+      case "panConflicts":    return await _rpc("pan_conflicts", {});
+      case "searchPartners":  return await _rpc("search_partners",
+                                   { p_query: params.query || "", p_limit: 8 });
 
       case "listUsers":       return await _rpc("admin_list_users", {});
       case "setPin":          return await _rpc("admin_set_pin",    { p_username: params.username, p_pin: params.pin });
@@ -5066,6 +5085,9 @@ function openAddPartnerModal(editPartnerId) {
     document.getElementById("partner-modal-bg").style.display = "none";
   }
 
+  document.getElementById("ap-existing").style.display = "none";
+  wireAddPartnerSearch();
+
   // Lock identity + funding-terms fields for edits — applied last, after
   // syncPayTypeWithModel() above, so it isn't re-enabled by that call.
   ["ap-name","ap-afpid","ap-invested","ap-investdate","ap-model","ap-paytype","ap-tenure","ap-monthly","ap-totalpayout"]
@@ -5130,6 +5152,84 @@ function collectAssetRows() {
   };
 }
 
+// Same rules as the database, so a mistake is caught while being typed rather
+// than after pressing save.
+function normalisePan(v) {
+  return String(v || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+}
+function panProblem(v) {
+  const p = normalisePan(v);
+  if (!p) return null;                                   // blank is allowed
+  if (p.length !== 10) return `A PAN has 10 characters. This one has ${p.length}.`;
+  if (!/^[A-Z]{5}/.test(p)) return "A PAN starts with five letters.";
+  if (!/^[0-9]{4}$/.test(p.slice(5, 9))) return "Characters 6 to 9 of a PAN are digits.";
+  if (!/^[A-Z]$/.test(p.slice(9))) return "A PAN ends with a letter.";
+  return null;
+}
+
+// ── Suggest partners you already have ──
+// "KARTHIK RAGHAVAN S A" and "KARTHIK RAGHAVAN SA" were entered months apart
+// and counted as two people until it was spotted by hand. Offering the match
+// while the name is being typed stops the next one at the door.
+let AP_SEARCH_TIMER = null;
+
+function wireAddPartnerSearch() {
+  ["ap-name", "ap-pan"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el || el.dataset.searchWired) return;
+    el.dataset.searchWired = "1";
+    el.addEventListener("input", () => {
+      clearTimeout(AP_SEARCH_TIMER);
+      AP_SEARCH_TIMER = setTimeout(() => runAddPartnerSearch(el.value, id), 300);
+    });
+  });
+}
+
+async function runAddPartnerSearch(query, fromField) {
+  const box = document.getElementById("ap-existing");
+  if (!box) return;
+  // Only when adding — on an edit we already know who this is
+  if (AP_EDIT_PARTNER_ID || String(query || "").trim().length < 2) {
+    box.style.display = "none";
+    return;
+  }
+  const res = await api({ action: "searchPartners", query: query.trim() });
+  if (!res.ok || !res.matches || !res.matches.length) {
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "block";
+  box.innerHTML =
+    `<div style="font-size:11px;font-weight:800;color:#7a5800;margin-bottom:6px">
+       Already in the system — is this the same person?
+     </div>` +
+    res.matches.map(m => `
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #f0d9a0">
+        <div style="flex:1 1 200px">
+          <div style="font-size:13px;font-weight:700">${m.name}</div>
+          <div style="font-size:11px;color:var(--muted)">
+            ${m.pan ? m.pan + " · " : "no PAN · "}${m.deals} deal${m.deals === 1 ? "" : "s"} · ${fmtINR(m.invested)}
+          </div>
+        </div>
+        <button class="btn-agr ghost" style="font-size:11px;padding:5px 10px"
+          onclick='useExistingPartner(${JSON.stringify(JSON.stringify(m))})'>Use this partner</button>
+      </div>`).join("") +
+    `<div style="font-size:11px;color:#7a5800;margin-top:7px">
+       If it is a different person with a similar name, carry on — just make sure the PAN differs.
+     </div>`;
+}
+
+function useExistingPartner(json) {
+  const m = typeof json === "string" ? JSON.parse(json) : json;
+  document.getElementById("ap-name").value = m.name || "";
+  if (m.pan) {
+    const panEl = document.getElementById("ap-pan");
+    if (panEl && !panEl.disabled) panEl.value = m.pan;
+  }
+  document.getElementById("ap-existing").style.display = "none";
+  showToast(`Using the spelling already on record: ${m.name}`);
+}
+
 async function submitAddPartner() {
   const errEl = document.getElementById("add-partner-error");
   errEl.style.display = "none";
@@ -5155,6 +5255,30 @@ async function submitAddPartner() {
     errEl.textContent = "Please fill in: " + missing.join(", ");
     errEl.style.display = "block";
     return;
+  }
+
+  // PAN. A malformed one is refused; a blank one is allowed but asked about
+  // once, because without it a higher rate of TDS may apply and no Form 16A
+  // can be issued.
+  const panEl = document.getElementById("ap-pan");
+  const panRaw = panEl ? panEl.value.trim() : "";
+  if (panRaw) {
+    const problem = panProblem(panRaw);
+    if (problem) {
+      errEl.textContent = "PAN: " + problem;
+      errEl.style.display = "block";
+      panEl.focus();
+      return;
+    }
+  } else if (!editing && !panEl.disabled) {
+    if (!confirm(
+      "No PAN for this partner.\n\n" +
+      "The funding will still be saved, but it goes into the Needs PAN tab until " +
+      "one is added — a higher rate of TDS may apply without it, and no Form 16A " +
+      "can be issued.\n\nSave it anyway?")) {
+      panEl.focus();
+      return;
+    }
   }
 
   const assets = collectAssetRows();
@@ -5496,15 +5620,95 @@ function generatePayoutFile() {
 
 // ── TABS ──
 function switchTab(name) {
-  ["action","all","partners","assetpartners","upcoming","agreements"].forEach(n => {
+  ["action","needspan","all","partners","assetpartners","upcoming","agreements"].forEach(n => {
     document.getElementById("tab-"+n).classList.toggle("active", n===name);
     document.getElementById("section-"+n).classList.toggle("active", n===name);
   });
+  if (name === "needspan") renderNeedsPan();
   if (name === "all") renderAll();
   if (name === "partners") renderPartners();
   if (name === "assetpartners") renderAssetPartners();
   if (name === "agreements") renderAgreements();
   if (name === "upcoming") renderUpcoming();
+}
+
+// ── NEEDS PAN ──
+// A funding can be saved without a PAN — nobody should be blocked from
+// recording a deal because a document is still coming by WhatsApp. It lands
+// here instead, and this tab is meant to empty.
+//
+// Visible to everyone: the person who can chase the partner is not always the
+// person who can type the PAN in.
+function partnerHasPan(p) {
+  // hasPan comes from the database and is true or false even for roles that
+  // are not allowed to see the PAN itself, so this tab works for everyone.
+  if (p.hasPan !== undefined) return !!p.hasPan;
+  return !!String(p.pan || "").trim();
+}
+
+function daysSince(d) {
+  if (!d) return null;
+  return Math.floor((new Date() - new Date(d)) / 86400000);
+}
+
+async function renderNeedsPan() {
+  const list  = document.getElementById("needspan-list");
+  const intro = document.getElementById("needspan-intro");
+  const missing = ALL_PARTNERS.filter(p => !partnerHasPan(p))
+    .sort((a, b) => String(a.investDate).localeCompare(String(b.investDate)));
+
+  const canFix = (ROLE === "admin" || ROLE === "finance_admin");
+
+  if (!missing.length) {
+    intro.textContent = "";
+    list.innerHTML = `<div style="padding:28px;text-align:center;background:#e8f3ec;border:1px solid #c5e2d0;border-radius:12px">
+      <div style="font-size:15px;font-weight:800;color:#256d48">Every funding has a PAN.</div>
+      <div style="font-size:12px;color:#256d48;margin-top:4px">Nothing to chase.</div></div>`;
+  } else {
+    intro.innerHTML = `<b>${missing.length} funding${missing.length === 1 ? "" : "s"} without a PAN.</b>
+      Without one, a higher rate of TDS may apply and no Form 16A can be issued, so these are
+      worth chasing before the next payout${canFix ? "" : ". Ask an admin or finance admin to add it once you have it"}.`;
+
+    list.innerHTML = missing.map(p => {
+      const age = daysSince(p.investDate);
+      const paid = ALL_PAYOUTS.filter(x => x.partnerId === p.id && getComputedStatus(x) === "processed").length;
+      return `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:13px 15px;margin-bottom:8px;
+                   background:#fff;border:1px solid var(--border);border-left:3px solid #d9534f;border-radius:10px">
+        <div style="flex:1 1 220px">
+          <div style="font-weight:800;font-size:14px">${p.name}</div>
+          <div style="font-size:11px;color:var(--muted)">${p.afpId || p.id} · ${fmtINR(p.invested)} · ${fmtDate(p.investDate)}${
+            age != null ? ` · added ${age} day${age === 1 ? "" : "s"} ago` : ""}</div>
+        </div>
+        ${paid > 0 ? `<span style="font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;background:#fbeceb;color:#9d2a20">
+          ${paid} payout${paid === 1 ? "" : "s"} already paid</span>` : ""}
+        ${p.phone ? `<span style="font-size:11px;color:var(--muted)">${p.phone}</span>` : ""}
+        ${canFix
+          ? `<button class="btn-agr primary" style="font-size:11px;padding:6px 12px" onclick="openAddPartnerModal('${p.id}')">Add PAN</button>`
+          : `<span style="font-size:11px;color:var(--muted)">admin or finance admin can add it</span>`}
+      </div>`;
+    }).join("");
+  }
+
+  // One PAN on two different people is worse than a missing one: group tax by
+  // PAN and those two become a single taxpayer. Shown first, when it happens.
+  const box = document.getElementById("needspan-conflicts");
+  box.innerHTML = "";
+  if (!canFix) return;
+  try {
+    const res = await api({ action: "panConflicts" });
+    if (!res.ok || !res.conflicts || !res.conflicts.length) return;
+    box.innerHTML = `<div style="background:#fbeceb;border:1px solid #f3c6c2;border-radius:12px;padding:14px 16px;margin-bottom:16px">
+      <div style="font-weight:800;font-size:14px;color:#9d2a20">One PAN is on more than one person</div>
+      <div style="font-size:12px;color:#9d2a20;margin:6px 0 10px;max-width:70ch">
+        A PAN belongs to one person. Once tax is tracked by PAN these would be counted as a
+        single taxpayer, and the certificate would go to the wrong name. Worth fixing before
+        anything else on this screen.
+      </div>
+      ${res.conflicts.map(c => `<div style="font-size:12px;padding:7px 0;border-top:1px solid #f3c6c2">
+        <b>${c.pan}</b> — ${(c.names || []).join(" and ")}
+        <div style="color:var(--muted);font-size:11px">deals: ${(c.deals || []).join(", ")}</div></div>`).join("")}
+    </div>`;
+  } catch (e) { /* the list above is the point; this is a bonus */ }
 }
 
 // ── AGREEMENT SUB-VIEWS ──
@@ -5526,6 +5730,14 @@ function updateBadges() {
   badge.textContent = count;
   badge.className = "tab-badge" + (count > 0 ? "" : " zero");
   document.getElementById("badge-all").textContent = ALL_PAYOUTS.length;
+
+  // Deals with no PAN. Red while any remain — this tab is meant to empty.
+  const noPan = ALL_PARTNERS.filter(p => !partnerHasPan(p)).length;
+  const panBadge = document.getElementById("badge-needspan");
+  if (panBadge) {
+    panBadge.textContent = noPan;
+    panBadge.className = "tab-badge" + (noPan > 0 ? "" : " zero");
+  }
 
   // Agreement badges
   const agrActionCount = ALL_AGREEMENTS.filter(a => a.agreementStatus !== "Signed" && (a.dueStatus === "due" || a.dueStatus === "overdue")).length;
