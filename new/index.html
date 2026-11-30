@@ -1596,24 +1596,28 @@ async function loadTdsSettingsFromServer() {
     const { data, error } = await sb()
       .from("tds_settings").select("*").eq("id", 1).maybeSingle();
     if (error || !data) return;
+    // The rates, tolerances and quarter rule are always taken from the shared
+    // copy. Only the THRESHOLDS fall back to this browser, because a brand-new
+    // database has none and overwriting a working local set with nothing would
+    // silently change everyone's TDS figures.
+    //
+    // Keeping them together was a mistake: an admin could set a tolerance,
+    // save it, and it would be ignored by everyone else until somebody also
+    // happened to publish a threshold.
     const hasThresholds = data.thresholds && Object.keys(data.thresholds).length > 0;
-    if (hasThresholds) {
-      TDS_SETTINGS = {
-        rate: (data.rate !== null && data.rate !== undefined) ? Number(data.rate) : DEFAULT_TDS_RATE,
-        thresholds: data.thresholds,
-        noPanRate:   data.no_pan_rate      != null ? Number(data.no_pan_rate)      : 20,
-        tolPayout:   data.tol_payout       != null ? Number(data.tol_payout)       : 0,
-        tolYear:     data.tol_partner_year != null ? Number(data.tol_partner_year) : 0,
-        tolCert:     data.tol_certificate  != null ? Number(data.tol_certificate)  : 0,
-        quarterBasis: data.quarter_basis || "processed",
-      };
-      TDS_SOURCE  = "shared";
-      TDS_UPDATED = { by: data.updated_by, at: data.updated_at };
-      localStorage.setItem(TDS_SETTINGS_KEY, JSON.stringify(TDS_SETTINGS));
-    } else {
-      // Nothing published yet — this browser's copy is still in charge.
-      TDS_SOURCE = "unpublished";
-    }
+    TDS_SETTINGS = {
+      ...TDS_SETTINGS,
+      rate: (data.rate !== null && data.rate !== undefined) ? Number(data.rate) : DEFAULT_TDS_RATE,
+      thresholds: hasThresholds ? data.thresholds : (TDS_SETTINGS.thresholds || {}),
+      noPanRate:   data.no_pan_rate      != null ? Number(data.no_pan_rate)      : DEFAULT_NO_PAN_RATE,
+      tolPayout:   data.tol_payout       != null ? Number(data.tol_payout)       : 0,
+      tolYear:     data.tol_partner_year != null ? Number(data.tol_partner_year) : 0,
+      tolCert:     data.tol_certificate  != null ? Number(data.tol_certificate)  : 0,
+      quarterBasis: data.quarter_basis || "processed",
+    };
+    TDS_UPDATED = { by: data.updated_by, at: data.updated_at };
+    TDS_SOURCE  = hasThresholds ? "shared" : "unpublished";
+    localStorage.setItem(TDS_SETTINGS_KEY, JSON.stringify(TDS_SETTINGS));
   } catch (e) { /* keep whatever is already loaded */ }
 }
 
