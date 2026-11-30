@@ -130,6 +130,12 @@ a { text-decoration: none; color: inherit; }
   text-align: left; cursor: pointer; font: inherit; color: var(--ink);
 }
 .tools-item:hover { background: var(--bg); }
+.tds-group { border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 16px; }
+.tds-group-title { font-size: 12px; font-weight: 800; letter-spacing: .01em; color: var(--ink); margin-bottom: 8px; }
+.tds-hint { font-size: 11px; color: var(--muted); line-height: 1.5; margin-bottom: 10px; }
+.tds-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.tds-row > div { min-width: 130px; }
+.tds-sub { font-size: 10px; color: var(--muted); margin-top: 3px; }
 .tools-item:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .ti-icon { font-size: 15px; line-height: 1.3; }
 .ti-text { display: flex; flex-direction: column; gap: 1px; flex: 1; }
@@ -805,24 +811,82 @@ tbody tr:hover td { background: #f9faff; }
 
     <!-- ── TDS SETTINGS MODAL (admin & finance_admin) ── -->
     <div id="tds-settings-modal-bg" style="display:none;position:fixed;inset:0;background:rgba(3,13,49,0.55);z-index:110;overflow-y:auto;padding:32px 16px" onclick="closeTdsSettingsModal(event)">
-      <div style="background:#fff;border-radius:18px;max-width:520px;margin:0 auto;overflow:hidden;position:relative" onclick="event.stopPropagation()">
-        <div style="padding:20px 24px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+      <div style="background:#fff;border-radius:18px;max-width:680px;margin:0 auto;overflow:hidden;position:relative;max-height:88vh;display:flex;flex-direction:column" onclick="event.stopPropagation()">
+        <div style="padding:20px 24px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex:0 0 auto">
           <div style="font-size:16px;font-weight:700;color:var(--ink)">⚙️ TDS Settings</div>
           <button onclick="closeTdsSettingsModal()" style="background:none;border:none;font-size:22px;color:var(--muted);cursor:pointer;padding:4px 8px;border-radius:6px;line-height:1">×</button>
         </div>
-        <div style="padding:20px 24px">
+        <div style="padding:20px 24px;overflow-y:auto;flex:1 1 auto">
           <div id="tds-source-note" style="font-size:12px;padding:9px 11px;border-radius:7px;margin-bottom:16px"></div>
-          <label class="form-label">TDS rate (%)</label>
-          <input type="number" id="tds-rate-input" step="0.1" min="0" max="100" style="margin-bottom:18px" class="form-input">
 
-          <label class="form-label">Threshold by financial year</label>
-          <div style="font-size:11px;color:var(--muted);margin-bottom:10px">A future FY with no threshold set uses the most recent configured value.</div>
-          <div id="tds-threshold-rows" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px"></div>
+          <div class="tds-group">
+            <div class="tds-group-title">Rates</div>
+            <div class="tds-row">
+              <div style="flex:1">
+                <label class="form-label">Standard rate (%)</label>
+                <input type="number" id="tds-rate-input" step="0.1" min="0" max="100" class="form-input">
+              </div>
+              <div style="flex:1">
+                <label class="form-label">Rate where there is no PAN (%)</label>
+                <input type="number" id="tds-nopan-rate" step="0.1" min="0" max="100" class="form-input">
+              </div>
+            </div>
+            <div class="tds-hint" style="background:#fff8e6;border:1px solid #f0d9a0;color:#7a5800;padding:8px 10px;border-radius:7px">
+              The no-PAN rate starts at 20%, which is the figure usually applied under
+              Section 206AA. <b>This is not tax advice</b> — please have your CA confirm it,
+              and ask whether the threshold below still applies before the higher rate begins.
+            </div>
+          </div>
 
-          <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
-            <input type="text" id="tds-new-fy" placeholder="FY27-28" style="flex:1;padding:9px 12px;border:1px solid var(--border);border-radius:var(--radius);font-size:13px">
-            <input type="number" id="tds-new-amount" placeholder="10000" style="flex:1;padding:9px 12px;border:1px solid var(--border);border-radius:var(--radius);font-size:13px">
-            <button class="btn-agr ghost" onclick="addTdsThresholdRow()">+ Add FY</button>
+          <div class="tds-group">
+            <div class="tds-group-title">Threshold by financial year</div>
+            <div class="tds-hint">A future year with nothing set uses the most recent value.</div>
+            <div id="tds-threshold-rows" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px"></div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input type="text" id="tds-new-fy" placeholder="FY27-28" style="flex:1;padding:9px 12px;border:1px solid var(--border);border-radius:var(--radius);font-size:13px">
+              <input type="number" id="tds-new-amount" placeholder="10000" style="flex:1;padding:9px 12px;border:1px solid var(--border);border-radius:var(--radius);font-size:13px">
+              <button class="btn-agr ghost" onclick="addTdsThresholdRow()">+ Add FY</button>
+            </div>
+          </div>
+
+          <div class="tds-group">
+            <div class="tds-group-title">How closely amounts must match</div>
+            <div class="tds-hint">
+              Differences up to these amounts are treated as rounding and not flagged.
+              Zero means an exact match is required. They are separate on purpose —
+              one shared figure would mean loosening the strict check to relax a noisy one.
+            </div>
+            <div class="tds-row">
+              <div style="flex:1">
+                <label class="form-label">One payout (₹)</label>
+                <input type="number" id="tds-tol-payout" step="1" min="0" class="form-input">
+                <div class="tds-sub">Your figure against what was paid</div>
+              </div>
+              <div style="flex:1">
+                <label class="form-label">Partner's year (₹)</label>
+                <input type="number" id="tds-tol-year" step="1" min="0" class="form-input">
+                <div class="tds-sub">Rounding adds up over twelve payouts</div>
+              </div>
+              <div style="flex:1">
+                <label class="form-label">Certificate (₹)</label>
+                <input type="number" id="tds-tol-cert" step="1" min="0" class="form-input">
+                <div class="tds-sub">Your figures against the government's</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tds-group" style="border-bottom:none;margin-bottom:0;padding-bottom:0">
+            <div class="tds-group-title">Which date decides the quarter</div>
+            <select id="tds-quarter-basis" class="form-input" style="max-width:280px">
+              <option value="processed">The date we marked it processed</option>
+              <option value="due">The date it was due</option>
+            </select>
+            <div class="tds-hint" style="margin-top:8px;margin-bottom:0">
+              Tax is withheld when the money is paid, so the quarter in your return is the
+              quarter you paid it. A payout due 28 March but paid 3 April belongs to the
+              next year's first quarter. Put another way: <b>the due date is a plan, the
+              processed date is a fact, and returns are filed on facts.</b>
+            </div>
           </div>
         </div>
         <div style="padding:16px 24px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:10px">
@@ -904,6 +968,7 @@ tbody tr:hover td { background: #f9faff; }
           <div id="xp-columns"></div>
 
           <div id="xp-preview" style="margin-top:18px;padding:11px 13px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:13px"></div>
+          <div id="xp-future" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#eef2f8;border:1px solid var(--border);font-size:12px;color:var(--muted)"></div>
           <div id="xp-warn" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#fff8e6;border:1px solid #f0d9a0;font-size:12px;color:#7a5800"></div>
 
           <div style="display:flex;gap:10px;margin-top:18px">
@@ -1238,6 +1303,7 @@ tbody tr:hover td { background: #f9faff; }
             <label style="font-size:10px">Or pick a specific due date</label>
             <input type="date" id="bp-date-filter" onchange="onBulkPayoutDateChange()" />
           </div>
+          <button class="btn-agr ghost" id="bp-tomorrow" onclick="setBulkPayoutTomorrow()" title="Payouts due tomorrow">Tomorrow</button>
           <button class="btn-agr ghost" id="bp-date-clear" style="display:none" onclick="clearBulkPayoutDateFilter()">Reset to overdue &amp; due today</button>
         </div>
 
@@ -1535,6 +1601,11 @@ async function loadTdsSettingsFromServer() {
       TDS_SETTINGS = {
         rate: (data.rate !== null && data.rate !== undefined) ? Number(data.rate) : DEFAULT_TDS_RATE,
         thresholds: data.thresholds,
+        noPanRate:   data.no_pan_rate      != null ? Number(data.no_pan_rate)      : 20,
+        tolPayout:   data.tol_payout       != null ? Number(data.tol_payout)       : 0,
+        tolYear:     data.tol_partner_year != null ? Number(data.tol_partner_year) : 0,
+        tolCert:     data.tol_certificate  != null ? Number(data.tol_certificate)  : 0,
+        quarterBasis: data.quarter_basis || "processed",
       };
       TDS_SOURCE  = "shared";
       TDS_UPDATED = { by: data.updated_by, at: data.updated_at };
@@ -1576,6 +1647,21 @@ function getTdsThreshold(fyLabel) {
   return best != null ? best : DEFAULT_TDS_THRESHOLD;
 }
 function getTdsRate() { return TDS_SETTINGS.rate ?? DEFAULT_TDS_RATE; }
+
+// Where a partner has no PAN a higher rate may apply. The figure is a setting,
+// confirmed by your CA, not something decided here.
+const DEFAULT_NO_PAN_RATE = 20;
+function getNoPanRate() { return TDS_SETTINGS.noPanRate ?? DEFAULT_NO_PAN_RATE; }
+
+// Three separate tolerances. A difference inside one of these is rounding, not
+// a disagreement. Zero means an exact match is required.
+function getTol(which) {
+  if (which === "payout")      return Number(TDS_SETTINGS.tolPayout ?? 0);
+  if (which === "year")        return Number(TDS_SETTINGS.tolYear ?? 0);
+  if (which === "certificate") return Number(TDS_SETTINGS.tolCert ?? 0);
+  return 0;
+}
+function getQuarterBasis() { return TDS_SETTINGS.quarterBasis || "processed"; }
 
 function normalizePartnerName(name) { return (name || "").trim().toLowerCase().replace(/\s+/g, " "); }
 
@@ -1692,7 +1778,10 @@ function buildGroupTdsLedger(group) {
     // rows from before this was tracked) or with a mismatched amount needs
     // a manual look — nothing gets auto-corrected.
     const hasProcessedAmount = e.status === "processed" && e.processedAmount != null;
-    const amountMatches = hasProcessedAmount ? Math.abs(e.processedAmount - netPayout) <= 1 : null;
+    // The allowance used to be a hardcoded ₹1. It is now a setting, so you can
+    // tighten or loosen it without me.
+    const amountMatches = hasProcessedAmount
+      ? Math.abs(e.processedAmount - netPayout) <= getTol("payout") : null;
     const needsReview = e.status === "processed" && (!hasProcessedAmount || !amountMatches);
 
     return {
@@ -2077,7 +2166,17 @@ async function api(params) {
       case "saveTdsSettings":
         return await _rpc("save_tds_settings", {
           p_rate: Number(params.rate), p_thresholds: params.thresholds || {},
+          p_no_pan_rate:      params.noPanRate,
+          p_tol_payout:       params.tolPayout,
+          p_tol_partner_year: params.tolYear,
+          p_tol_certificate:  params.tolCert,
+          p_quarter_basis:    params.quarterBasis,
         });
+
+      case "setPayoutTdsActual":
+        return await _rpc("set_payout_tds_actual", {
+          p_payout_id: params.payoutKey, p_amount: Number(params.amount),
+          p_reason: params.reason });
 
       case "correctField":
         return await _rpc("correct_deal_field", {
@@ -2825,7 +2924,8 @@ async function submitProcessed(key) {
   const payoutForCheck = ALL_PAYOUTS.find(p => p.key === key);
   const tdsInfo = payoutForCheck ? getTdsInfoForPayout(payoutForCheck) : null;
   const expectedNet = tdsInfo ? tdsInfo.netPayout : null;
-  const reconciliationFlag = expectedNet != null && Math.abs(expectedNet - amountPaid) > 1;
+  const reconciliationFlag = expectedNet != null
+    && Math.abs(expectedNet - amountPaid) > getTol("payout");
 
   if (SCRIPT_URL === "YOUR_APPS_SCRIPT_URL_HERE") {
     // demo mode
@@ -2859,6 +2959,7 @@ async function submitProcessed(key) {
     if (res.ok) {
       showToast(reconciliationFlag ? "Marked as processed — amount differs from expected, flagged for review ⚠️" : "Payout marked as processed ✓");
       await refreshData();
+      await pushPayoutIfProcessed(key);
     } else {
       showToast(res.error || "Failed to save", "error");
       btn.disabled = false;
@@ -3461,6 +3562,11 @@ function tdsSourceNote() {
 function openTdsSettingsModal() {
   if (ROLE !== "admin" && ROLE !== "finance_admin") return;
   document.getElementById("tds-rate-input").value = getTdsRate();
+  document.getElementById("tds-nopan-rate").value  = getNoPanRate();
+  document.getElementById("tds-tol-payout").value  = getTol("payout");
+  document.getElementById("tds-tol-year").value    = getTol("year");
+  document.getElementById("tds-tol-cert").value    = getTol("certificate");
+  document.getElementById("tds-quarter-basis").value = getQuarterBasis();
   const note = document.getElementById("tds-source-note");
   note.textContent = tdsSourceNote();
   const shared = (TDS_SOURCE === "shared");
@@ -3504,13 +3610,33 @@ function addTdsThresholdRow() {
   renderTdsThresholdRows();
 }
 async function submitTdsSettings() {
-  const rate = parseFloat(document.getElementById("tds-rate-input").value);
-  TDS_SETTINGS.rate = isNaN(rate) ? DEFAULT_TDS_RATE : rate;
+  const numOr = (id, fallback) => {
+    const v = parseFloat(document.getElementById(id).value);
+    return isNaN(v) ? fallback : v;
+  };
+  const rate    = numOr("tds-rate-input", DEFAULT_TDS_RATE);
+  const noPan   = numOr("tds-nopan-rate", DEFAULT_NO_PAN_RATE);
+  const tolP    = numOr("tds-tol-payout", 0);
+  const tolY    = numOr("tds-tol-year", 0);
+  const tolC    = numOr("tds-tol-cert", 0);
+  const basis   = document.getElementById("tds-quarter-basis").value;
+
+  for (const [label, v] of [["Standard rate", rate], ["No-PAN rate", noPan]]) {
+    if (v < 0 || v > 100) { showToast(label + " must be between 0 and 100", "error"); return; }
+  }
+  for (const [label, v] of [["payout", tolP], ["partner year", tolY], ["certificate", tolC]]) {
+    if (v < 0) { showToast("The " + label + " tolerance cannot be negative", "error"); return; }
+  }
+
+  Object.assign(TDS_SETTINGS, { rate, noPanRate: noPan, tolPayout: tolP,
+                                tolYear: tolY, tolCert: tolC, quarterBasis: basis });
   saveTdsSettings();
 
   // Publish to everyone, not just this browser
   const res = await api({ action: "saveTdsSettings",
-                          rate: TDS_SETTINGS.rate, thresholds: TDS_SETTINGS.thresholds });
+                          rate, thresholds: TDS_SETTINGS.thresholds,
+                          noPanRate: noPan, tolPayout: tolP, tolYear: tolY,
+                          tolCert: tolC, quarterBasis: basis });
   if (!res.ok) {
     showToast(res.error || "Could not save TDS settings", "error");
     return;
@@ -3711,13 +3837,19 @@ let XP_REPORT = "fundings";
 let XP_COLS = {};   // report -> [column keys]
 
 const XP_PRESETS = [
-  { label: "This financial year", range: () => fyRange(0) },
-  { label: "Last financial year", range: () => fyRange(-1) },
-  { label: "This month",          range: () => {
-      const n = new Date(), s = new Date(n.getFullYear(), n.getMonth(), 1),
-            e = new Date(n.getFullYear(), n.getMonth() + 1, 0);
-      return [iso(s), iso(e)]; } },
-  { label: "All time",            range: () => ["", ""] },
+  // These end today, not at some future date, so what you get is what happened.
+  { label: "This financial year so far", range: () => [fyRange(0)[0], iso(new Date())] },
+  { label: "Last financial year",        range: () => fyRange(-1) },
+  { label: "This month so far",          range: () => {
+      const n = new Date();
+      return [iso(new Date(n.getFullYear(), n.getMonth(), 1)), iso(n)]; } },
+  { label: "Last month",                 range: () => {
+      const n = new Date();
+      return [iso(new Date(n.getFullYear(), n.getMonth() - 1, 1)),
+              iso(new Date(n.getFullYear(), n.getMonth(), 0))]; } },
+  { label: "Everything to date",         range: () => ["", iso(new Date())] },
+  // Only meaningful on Payouts by due date, where the schedule runs ahead
+  { label: "Whole financial year (incl. upcoming)", range: () => fyRange(0) },
 ];
 function iso(d) { return d.toISOString().slice(0, 10); }
 function fyRange(offset) {
@@ -3731,9 +3863,12 @@ function fyRange(offset) {
 function openExportModal() {
   if (ROLE !== "admin") return;
   try { XP_COLS = JSON.parse(localStorage.getItem("sp_export_cols") || "{}"); } catch (e) { XP_COLS = {}; }
-  const [f, t] = fyRange(0);
+  // "To" defaults to TODAY, never the end of the financial year. A future end
+  // date silently turns any export into "everything from X onwards", which is
+  // indistinguishable from what you asked for when no later data exists yet.
+  const [f] = fyRange(0);
   document.getElementById("xp-from").value = f;
-  document.getElementById("xp-to").value = t;
+  document.getElementById("xp-to").value = iso(new Date());
   document.getElementById("xp-presets").innerHTML = XP_PRESETS
     .map((p, i) => `<button class="sync-chip" onclick="applyExportPreset(${i})">${p.label}</button>`).join("");
   selectExportReport("fundings");
@@ -3823,6 +3958,23 @@ function refreshExportPreview() {
     `<b>${cols.length}</b> column${cols.length === 1 ? "" : "s"}` +
     (from || to ? ` · ${from || "the beginning"} to ${to || "today"}` : " · all time") +
     (def.hasDateBasis ? ` · by ${basis === "paid" ? "paid" : "due"} date` : "");
+  // A future end date is legitimate for a payout schedule and misleading for
+  // everything else. Either way, say what it means rather than let it pass.
+  const todayIso = iso(new Date());
+  const future = to && to > todayIso;
+  const futureEl = document.getElementById("xp-future");
+  if (future) {
+    const schedule = (XP_REPORT === "payouts" && basis !== "paid");
+    futureEl.style.display = "block";
+    futureEl.innerHTML = schedule
+      ? `The end date is in the future, so this includes <b>upcoming payouts not yet due</b> as well as past ones.`
+      : `The end date (<b>${to}</b>) is in the future. Nothing exists after today, so this is the same as `
+        + `exporting up to <b>${todayIso}</b> — and it will quietly pick up anything added between now and then `
+        + `if you run it again later.`;
+  } else {
+    futureEl.style.display = "none";
+  }
+
   const warn = document.getElementById("xp-warn");
   if (sens.length) {
     warn.style.display = "block";
@@ -3852,6 +4004,23 @@ async function runExport() {
     ws["!cols"] = cols.map(c => ({ wch: Math.min(Math.max(c.label.length + 4, 12), 34) }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, def.label.slice(0, 31));
+
+    // A second sheet recording exactly what this file is. Once a spreadsheet
+    // has been emailed on, nobody can tell what range it covered — and a
+    // report of the wrong period looks identical to one of the right period.
+    const meta = [
+      ["Report",        def.label],
+      ["Period from",   from || "(no start date — everything before the end date)"],
+      ["Period to",     to   || "(no end date — everything after the start date)"],
+      ["Filtered on",   def.hasDateBasis ? (basis === "paid" ? "Paid date" : "Due date") : def.dateLabel],
+      ["Rows",          rows.length],
+      ["Columns",       cols.map(c => c.label).join(", ")],
+      ["Generated",     new Date().toLocaleString("en-IN")],
+      ["Generated by",  USERNAME || ""],
+    ];
+    const wsMeta = XLSX.utils.aoa_to_sheet(meta);
+    wsMeta["!cols"] = [{ wch: 16 }, { wch: 80 }];
+    XLSX.utils.book_append_sheet(wb, wsMeta, "About this export");
     const name = `${XP_REPORT}_${from || "all"}_to_${to || "today"}.xlsx`;
     XLSX.writeFile(wb, name);
 
@@ -4005,6 +4174,26 @@ function describeReply(s) {
 function setSyncFilter(key) {
   SYNC_FILTER = key;
   drawSyncRows();
+}
+
+// Agreements have always pushed themselves the moment they are signed. This is
+// the same for a payout marked by hand. Payouts marked by RazorpayX are pushed
+// by the webhook instead, since no browser is involved in that path.
+async function pushPayoutIfProcessed(payoutKey) {
+  const p = ALL_PAYOUTS.find(x => x.key === payoutKey);
+  if (!p || getComputedStatus(p) !== "processed") return;
+  // No bank reference yet means there is nothing worth sending; it goes on its
+  // own once the UTR arrives.
+  if (!String(p.transactionId || "").trim()) return;
+  try {
+    const res = await api({ action: "pushSigned", dealId: payoutKey, event: "payout_processed" });
+    if (res.ok && res.failed > 0) {
+      showToast("Paid, but the platform didn't accept it — see Platform sync", "error");
+    }
+    if (ROLE === "admin") refreshSyncBadge();
+  } catch (e) {
+    showToast("Paid, but the platform could not be reached — see Platform sync", "error");
+  }
 }
 
 function openSyncModal() {
@@ -5095,10 +5284,18 @@ function openBulkPayoutModal() {
   document.getElementById("bp-date-clear").style.display = "none";
   document.getElementById("bp-view-label").textContent = "Overdue & due today";
   document.getElementById("bp-future-note").style.display = "none";
+  setBpQuickActive(false);
 
   refreshBulkPayoutRows();
   document.getElementById("bulk-payout-modal-bg").style.display = "block";
   document.body.style.overflow = "hidden";
+}
+
+function setBpQuickActive(on) {
+  const b = document.getElementById("bp-tomorrow");
+  if (!b) return;
+  b.classList.toggle("primary", !!on);
+  b.classList.toggle("ghost", !on);
 }
 
 function onBulkPayoutDateChange() {
@@ -5111,12 +5308,29 @@ function onBulkPayoutDateChange() {
     document.getElementById("bp-view-label").textContent = fmtDate(picked);
     document.getElementById("bp-date-clear").style.display = "inline-flex";
     document.getElementById("bp-future-note").style.display = picked > today ? "flex" : "none";
+    const tm = new Date(today); tm.setDate(tm.getDate() + 1);
+    setBpQuickActive(BP_SELECTED_DATE === toLocalYMD(tm));
   } else {
     document.getElementById("bp-view-label").textContent = "Overdue & due today";
     document.getElementById("bp-date-clear").style.display = "none";
     document.getElementById("bp-future-note").style.display = "none";
+    setBpQuickActive(false);
   }
   refreshBulkPayoutRows();
+}
+
+// Tomorrow, without anyone having to work out the date — which is most of what
+// the date picker was being used for, since batches are usually prepared the
+// day before.
+//
+// Built from a local date, not a UTC one: in IST an evening click would land on
+// the wrong day if this went through toISOString().
+function setBulkPayoutTomorrow() {
+  const t = new Date();
+  t.setHours(0, 0, 0, 0);
+  t.setDate(t.getDate() + 1);          // handles month and year ends on its own
+  document.getElementById("bp-date-filter").value = toLocalYMD(t);
+  onBulkPayoutDateChange();
 }
 
 function clearBulkPayoutDateFilter() {
