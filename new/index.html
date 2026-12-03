@@ -1761,6 +1761,7 @@ async function api(params) {
       }
 
       case "listMembers":  return await _rpc("admin_list_users", {});
+      case "setMemberRole": return await _rpc("admin_set_role", { p_username: params.username, p_role: params.newRole });
       case "removeMember": return await _rpc("admin_set_active", { p_username: params.username, p_active: false });
 
       case "setDealHold":
@@ -2580,12 +2581,45 @@ async function loadMemberList() {
   if (!users.length) { box.innerHTML = '<div style="padding:12px;color:var(--muted)">No active members.</div>'; return; }
   box.innerHTML = users.map(u => {
     const me = u.username === USERNAME;
-    return `<div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--border)">
+    return `<div style="border-bottom:1px solid var(--border)"><div style="display:flex;align-items:center;gap:10px;padding:9px 12px">
       <div style="flex:1;min-width:0"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis">${escHtml(u.username)}${me ? ' <span style="font-weight:400;color:var(--muted)">(you)</span>' : ""}</div>
       <div style="font-size:11px;color:var(--muted)">${label(u.role)}</div></div>
+      <button class="btn-row" data-user="${escHtml(u.username)}" onclick="toggleMemberEdit(this.dataset.user)">Edit</button>
       ${me ? "" : `<button class="btn-row" data-user="${escHtml(u.username)}" onclick="removeMember(this.dataset.user)">Delete</button>`}
-    </div>`;
+    </div>
+    <div class="am-edit" data-for="${escHtml(u.username)}" style="display:none;padding:4px 12px 12px;background:var(--bg)">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select class="am-e-role" style="padding:7px 9px;border:1px solid var(--border);border-radius:7px;font:inherit">
+          <option value="">Keep role (${label(u.role)})</option><option value="viewer">Viewer</option><option value="finance_admin">Manager</option><option value="admin">Admin</option>
+        </select>
+        <button class="btn-process" data-user="${escHtml(u.username)}" onclick="saveMemberEdit(this.dataset.user)" style="padding:7px 14px">Save</button>
+      </div>
+      <div class="am-e-err" style="color:var(--danger);font-size:12px;min-height:14px;margin-top:6px"></div>
+    </div></div>`;
   }).join("");
+}
+
+function memberEditBox(username) {
+  return Array.from(document.querySelectorAll("#am-list .am-edit")).find(b => b.dataset.for === username);
+}
+function toggleMemberEdit(username) {
+  const box = memberEditBox(username);
+  if (box) box.style.display = box.style.display === "none" ? "block" : "none";
+}
+async function saveMemberEdit(username) {
+  const box = memberEditBox(username);
+  if (!IS_ADMIN || !box) return;
+  const err = box.querySelector(".am-e-err");
+  const newRole = box.querySelector(".am-e-role").value;
+  err.textContent = "";
+  if (!newRole) { err.textContent = "Choose a new role."; return; }
+  if (newRole && username === USERNAME && newRole !== "admin" && !confirm("You are changing your own role. You may lose access to this screen. Continue?")) return;
+  if (newRole) {
+    const r = await api({ action: "setMemberRole", username, newRole });
+    if (!r.ok) { err.textContent = r.error || "Could not change the role."; return; }
+  }
+  showToast(`${username} updated ✓`);
+  loadMemberList();
 }
 
 async function removeMember(username) {
