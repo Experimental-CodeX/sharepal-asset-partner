@@ -437,6 +437,7 @@ tbody tr:hover td { background: #f9faff; }
     <div class="topbar-right">
       <span class="topbar-date" id="topbar-date"></span>
       <button class="btn-add-funding" id="btn-add-funding" onclick="openAddPartnerModal()">+ Add Funding</button>
+      <button class="btn-add-funding" id="btn-add-member" onclick="openAddMemberModal()" style="display:none;background:#fff;color:var(--ink);border:1.5px solid var(--border)">+ Add member</button>
       <button class="btn-refresh" id="btn-refresh" onclick="manualRefresh()" title="Refresh data">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
       </button>
@@ -1741,6 +1742,22 @@ async function api(params) {
         return { ok: true, users: data || [] };
       }
 
+      case "addMember": {
+        // Creating a sign-in needs powers a browser must not hold, so it goes to the server.
+        const { data, error } = await sb().functions.invoke("admin-user", {
+          body: { username: params.username, email: params.email, role: params.newRole, pin: params.pin },
+        });
+        if (error) {
+          let msg = error.message || "Could not add this person.";
+          try {
+            const ctx = error.context ? await error.context.json() : null;
+            if (ctx && ctx.error) msg = ctx.error;
+          } catch (e) { /* keep generic message */ }
+          return { ok: false, error: msg };
+        }
+        return data || { ok: false, error: "No response from the server." };
+      }
+
       case "setDealHold":
         return await _rpc("set_deal_hold", {
           p_deal_id: params.partnerId,
@@ -1909,6 +1926,8 @@ async function bootApp() {
   // Add Funding button — managers only
   const btnAddFunding = document.getElementById("btn-add-funding");
   btnAddFunding.style.display = (ROLE === "manager") ? "inline-flex" : "none";
+  const btnAddMember = document.getElementById("btn-add-member");
+  if (btnAddMember) btnAddMember.style.display = (ROLE === "manager") ? "inline-flex" : "none";
 
   // Bulk Payout Processing button — managers only
   const btnBulkPayout = document.getElementById("btn-bulk-payout");
@@ -2492,6 +2511,53 @@ function renderAll() {
       <td>${action}</td>
     </tr>`;
   }).join("");
+}
+
+// ── ADD MEMBER (manager) ──
+function openAddMemberModal() {
+  if (ROLE !== "manager") return;
+  const old = document.getElementById("member-modal-bg"); if (old) old.remove();
+  const bg = document.createElement("div");
+  bg.id = "member-modal-bg";
+  bg.style.cssText = "position:fixed;inset:0;background:rgba(3,13,49,0.55);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px";
+  const inp = "width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;margin-bottom:12px";
+  const lab = "display:block;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin-bottom:5px";
+  bg.innerHTML = `
+    <div style="background:#fff;border-radius:14px;max-width:420px;width:100%;padding:26px;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+      <div style="font-size:18px;font-weight:700;margin-bottom:16px">Add member</div>
+      <label style="${lab}">Full name</label><input id="am-name" style="${inp}" autocomplete="off">
+      <label style="${lab}">Email</label><input id="am-email" type="email" style="${inp}" autocomplete="off">
+      <label style="${lab}">Role</label>
+      <select id="am-role" style="${inp}"><option value="viewer">Viewer</option><option value="finance_admin">Manager</option></select>
+      <label style="${lab}">PIN (4–10 digits)</label><input id="am-pin" inputmode="numeric" autocomplete="off" style="${inp}">
+      <div id="am-err" style="color:var(--danger);font-size:12px;min-height:16px;margin-bottom:8px"></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button id="am-cancel" class="btn-row">Cancel</button>
+        <button id="am-go" class="btn-process">Add</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bg);
+  const close = () => bg.remove();
+  bg.addEventListener("click", e => { if (e.target === bg) close(); });
+  document.getElementById("am-cancel").onclick = close;
+  document.getElementById("am-name").focus();
+  document.getElementById("am-go").onclick = async () => {
+    const err = document.getElementById("am-err");
+    const show = m => { err.textContent = m; };
+    const username = document.getElementById("am-name").value.trim();
+    const email = document.getElementById("am-email").value.trim();
+    const newRole = document.getElementById("am-role").value;
+    const pin = document.getElementById("am-pin").value.trim();
+    if (!username) return show("Enter their full name.");
+    if (!email || !email.includes("@")) return show("Enter a valid email address.");
+    if (!/^[0-9]{4,10}$/.test(pin)) return show("The PIN must be 4 to 10 digits.");
+    const btn = document.getElementById("am-go");
+    btn.disabled = true; btn.textContent = "Adding…"; show("");
+    const res = await api({ action: "addMember", username, email, newRole, pin });
+    if (!res.ok) { btn.disabled = false; btn.textContent = "Add"; return show(res.error || "Could not add this person."); }
+    close();
+    showToast(`${username} added ✓ — share the PIN with them in person`);
+  };
 }
 
 // ── HOLD / RELEASE A DEAL (manager) ──
