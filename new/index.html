@@ -437,7 +437,7 @@ tbody tr:hover td { background: #f9faff; }
     <div class="topbar-right">
       <span class="topbar-date" id="topbar-date"></span>
       <button class="btn-add-funding" id="btn-add-funding" onclick="openAddPartnerModal()">+ Add Funding</button>
-      <button class="btn-add-funding" id="btn-add-member" onclick="openAddMemberModal()" style="display:none;background:#fff;color:var(--ink);border:1.5px solid var(--border)">+ Add member</button>
+      <button class="btn-add-funding" id="btn-add-member" onclick="openAddMemberModal()" style="display:none;background:#fff;color:var(--ink);border:1.5px solid var(--border)">Members</button>
       <button class="btn-refresh" id="btn-refresh" onclick="manualRefresh()" title="Refresh data">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
       </button>
@@ -1760,6 +1760,9 @@ async function api(params) {
         return data || { ok: false, error: "No response from the server." };
       }
 
+      case "listMembers":  return await _rpc("admin_list_users", {});
+      case "removeMember": return await _rpc("admin_set_active", { p_username: params.username, p_active: false });
+
       case "setDealHold":
         return await _rpc("set_deal_hold", {
           p_deal_id: params.partnerId,
@@ -2525,8 +2528,10 @@ function openAddMemberModal() {
   const inp = "width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;margin-bottom:12px";
   const lab = "display:block;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin-bottom:5px";
   bg.innerHTML = `
-    <div style="background:#fff;border-radius:14px;max-width:420px;width:100%;padding:26px;box-shadow:0 20px 60px rgba(0,0,0,.3)">
-      <div style="font-size:18px;font-weight:700;margin-bottom:16px">Add member</div>
+    <div style="background:#fff;border-radius:14px;max-width:460px;width:100%;max-height:92vh;overflow-y:auto;padding:26px;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+      <div style="font-size:18px;font-weight:700;margin-bottom:10px">Members</div>
+      <div id="am-list" style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;margin-bottom:18px;font-size:13px">Loading…</div>
+      <div style="font-size:12px;font-weight:700;margin-bottom:10px">Add a member</div>
       <label style="${lab}">Full name</label><input id="am-name" style="${inp}" autocomplete="off">
       <label style="${lab}">Email</label><input id="am-email" type="email" style="${inp}" autocomplete="off">
       <label style="${lab}">Role</label>
@@ -2543,6 +2548,7 @@ function openAddMemberModal() {
   bg.addEventListener("click", e => { if (e.target === bg) close(); });
   document.getElementById("am-cancel").onclick = close;
   document.getElementById("am-name").focus();
+  loadMemberList();
   document.getElementById("am-go").onclick = async () => {
     const err = document.getElementById("am-err");
     const show = m => { err.textContent = m; };
@@ -2557,9 +2563,38 @@ function openAddMemberModal() {
     btn.disabled = true; btn.textContent = "Adding…"; show("");
     const res = await api({ action: "addMember", username, email, newRole, pin });
     if (!res.ok) { btn.disabled = false; btn.textContent = "Add"; return show(res.error || "Could not add this person."); }
-    close();
+    btn.disabled = false; btn.textContent = "Add";
+    ["am-name","am-email","am-pin"].forEach(id => { document.getElementById(id).value = ""; });
     showToast(`${username} added ✓ — share the PIN with them in person`);
+    loadMemberList();
   };
+}
+
+async function loadMemberList() {
+  const box = document.getElementById("am-list");
+  if (!box) return;
+  const res = await api({ action: "listMembers" });
+  if (!res.ok) { box.textContent = res.error || "Could not load members."; return; }
+  const label = r => r === "admin" ? "Admin" : (normalizeRole(r) === "manager" ? "Manager" : "Viewer");
+  const users = (res.users || []).filter(u => u.is_active);
+  if (!users.length) { box.innerHTML = '<div style="padding:12px;color:var(--muted)">No active members.</div>'; return; }
+  box.innerHTML = users.map(u => {
+    const me = u.username === USERNAME;
+    return `<div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--border)">
+      <div style="flex:1;min-width:0"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis">${escHtml(u.username)}${me ? ' <span style="font-weight:400;color:var(--muted)">(you)</span>' : ""}</div>
+      <div style="font-size:11px;color:var(--muted)">${label(u.role)}</div></div>
+      ${me ? "" : `<button class="btn-row" data-user="${escHtml(u.username)}" onclick="removeMember(this.dataset.user)">Delete</button>`}
+    </div>`;
+  }).join("");
+}
+
+async function removeMember(username) {
+  if (!IS_ADMIN || !username) return;
+  if (!confirm(`Delete ${username}?\n\nThey will no longer be able to sign in. Payouts and agreements they handled stay on record.`)) return;
+  const res = await api({ action: "removeMember", username });
+  if (!res.ok) { showToast(res.error || "Could not delete this member", "error"); return; }
+  showToast(`${username} deleted ✓`);
+  loadMemberList();
 }
 
 // ── HOLD / RELEASE A DEAL (manager) ──
