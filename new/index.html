@@ -1199,6 +1199,7 @@ const _bool = v => v === true || v === "true";
 
 // ── STATE ──
 let ROLE     = null;
+let IS_ADMIN = false; // can add members; otherwise has manager access
 let PIN      = null;
 let USERNAME = null;
 let ACTION_FILTER_TYPE = "all"; // "all" | "payout" | "agreement" — Action Needed tab
@@ -1690,6 +1691,7 @@ async function doLogin() {
         refresh_token: res.refresh_token,
       });
       ROLE = normalizeRole(res.role);
+      IS_ADMIN = res.role === "admin";
       USERNAME = res.username;
       PIN = null;                                // never kept
       localStorage.setItem("sp_last_user", USERNAME);
@@ -1711,7 +1713,7 @@ async function doLogin() {
 function doLogout() {
   stopAutoRefresh();
   clearSession();
-  ROLE = null; PIN = null; USERNAME = null; ALL_PAYOUTS = []; ALL_PARTNERS = [];
+  ROLE = null; IS_ADMIN = false; PIN = null; USERNAME = null; ALL_PAYOUTS = []; ALL_PARTNERS = [];
   document.getElementById("app").style.display = "none";
   document.getElementById("fullscreen-loader").style.display = "none";
   document.getElementById("login-screen").style.display = "flex";
@@ -1927,7 +1929,7 @@ async function bootApp() {
   const btnAddFunding = document.getElementById("btn-add-funding");
   btnAddFunding.style.display = (ROLE === "manager") ? "inline-flex" : "none";
   const btnAddMember = document.getElementById("btn-add-member");
-  if (btnAddMember) btnAddMember.style.display = (ROLE === "manager") ? "inline-flex" : "none";
+  if (btnAddMember) btnAddMember.style.display = IS_ADMIN ? "inline-flex" : "none";
 
   // Bulk Payout Processing button — managers only
   const btnBulkPayout = document.getElementById("btn-bulk-payout");
@@ -1986,7 +1988,7 @@ function ensureSessionSaved() {
   if (!raw) { saveSession(); return; }
   try {
     const session = JSON.parse(raw);
-    if (session.username !== USERNAME || session.role !== ROLE) saveSession();
+    if (session.username !== USERNAME || session.role !== ROLE || !!session.admin !== IS_ADMIN) saveSession();
   } catch(e) { saveSession(); }
 }
 
@@ -2515,7 +2517,7 @@ function renderAll() {
 
 // ── ADD MEMBER (manager) ──
 function openAddMemberModal() {
-  if (ROLE !== "manager") return;
+  if (!IS_ADMIN) return;
   const old = document.getElementById("member-modal-bg"); if (old) old.remove();
   const bg = document.createElement("div");
   bg.id = "member-modal-bg";
@@ -2528,7 +2530,7 @@ function openAddMemberModal() {
       <label style="${lab}">Full name</label><input id="am-name" style="${inp}" autocomplete="off">
       <label style="${lab}">Email</label><input id="am-email" type="email" style="${inp}" autocomplete="off">
       <label style="${lab}">Role</label>
-      <select id="am-role" style="${inp}"><option value="viewer">Viewer</option><option value="finance_admin">Manager</option></select>
+      <select id="am-role" style="${inp}"><option value="viewer">Viewer</option><option value="finance_admin">Manager</option><option value="admin">Admin</option></select>
       <label style="${lab}">PIN (4–10 digits)</label><input id="am-pin" inputmode="numeric" autocomplete="off" style="${inp}">
       <div id="am-err" style="color:var(--danger);font-size:12px;min-height:16px;margin-bottom:8px"></div>
       <div style="display:flex;gap:10px;justify-content:flex-end">
@@ -3943,7 +3945,7 @@ function saveSession() {
   // text for 24 hours. Now only a name and a role are remembered, and the
   // actual credential is an expiring token the Supabase library refreshes
   // and can revoke.
-  const session = { username: USERNAME, role: ROLE, loginAt: Date.now() };
+  const session = { username: USERNAME, role: ROLE, admin: IS_ADMIN, loginAt: Date.now() };
   localStorage.setItem("sp_session", JSON.stringify(session));
 }
 
@@ -3970,6 +3972,7 @@ function clearSession() {
     if (!data || !data.session) { clearSession(); return; }
     USERNAME = session.username;
     ROLE     = normalizeRole(session.role);
+    IS_ADMIN = !!session.admin;
     PIN      = null;
     await bootApp();
   } catch(e) {
