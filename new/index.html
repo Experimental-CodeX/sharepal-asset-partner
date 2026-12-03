@@ -272,6 +272,7 @@ a { text-decoration: none; color: inherit; }
 .ac-amount { font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; font-weight: 800; color: var(--ink); }
 .status-pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 100px; margin-top: 4px; }
 .pill-overdue { background: var(--danger-bg); color: var(--danger); }
+.pill-hold { background: #fff7ed; color: #9a3412; border: 1px solid #fed7aa; }
 .pill-due { background: var(--warning-bg); color: var(--warning); }
 .pill-done { background: var(--success-bg); color: var(--success); }
 .pill-upcoming { background: var(--info-bg); color: var(--info-text); }
@@ -556,8 +557,9 @@ tbody tr:hover td { background: #f9faff; }
           <button class="upcoming-win-pill" data-days="60" onclick="setUpcomingWindow(60,this)">60 days</button>
           <button class="upcoming-win-pill active" data-days="120" onclick="setUpcomingWindow(120,this)">120 days</button>
           <button class="upcoming-win-pill" data-days="180" onclick="setUpcomingWindow(180,this)">180 days</button>
+          <button class="upcoming-win-pill" data-days="1095" onclick="setUpcomingWindow(1095,this)">3 years</button>
           <div style="display:flex;align-items:center;gap:5px;margin-left:4px">
-            <input type="number" id="upcoming-custom-days" placeholder="Custom" min="1" max="730"
+            <input type="number" id="upcoming-custom-days" placeholder="Custom" min="1" max="3650"
               style="width:80px;padding:5px 10px;border:1.5px solid var(--border);border-radius:100px;font-size:12px;font-family:'Bricolage Grotesque',sans-serif;font-weight:700;color:var(--ink);outline:none;text-align:center"
               onkeydown="if(event.key==='Enter')applyCustomWindow()"
               onfocus="this.style.borderColor='var(--blue)'" onblur="this.style.borderColor='var(--border)'"/>
@@ -1114,6 +1116,10 @@ async function apiGetAll() {
       hasAddress:     d.has_address,
       hasBankAccount: d.has_bank_account,
       hasIfsc:        d.has_ifsc,
+      onHold:         !!d.on_hold,
+      holdReason:     _str(d.hold_reason),
+      heldBy:         _str(d.held_by),
+      heldAt:         _str(d.held_at),
     };
   });
 
@@ -1137,6 +1143,8 @@ async function apiGetAll() {
       markedBy:          _str(p.marked_by),
       markedAt:          _str(p.marked_at),
       note:              _str(p.note),
+      onHold:            !!d.on_hold,
+      holdReason:        _str(d.hold_reason),
     };
     // Left unset when never recorded, so the "needs manual review" flag on
     // older processed rows behaves exactly as it does today.
@@ -1637,6 +1645,10 @@ function getComputedStatus(p) {
   if (diff === 0) return "due";
   return "upcoming";
 }
+// A deal on hold keeps its payouts from being processed until released.
+function isHeld(p) { return !!p.onHold && p.status !== "Processed"; }
+const escHtml = v => String(v == null ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+
 function showToast(msg, type = "success") {
   const t = document.getElementById("toast");
   t.textContent = msg; t.className = "show " + type;
@@ -1728,6 +1740,13 @@ async function api(params) {
         if (error) return { ok: false, error: error.message };
         return { ok: true, users: data || [] };
       }
+
+      case "setDealHold":
+        return await _rpc("set_deal_hold", {
+          p_deal_id: params.partnerId,
+          p_hold:    !!params.hold,
+          p_reason:  params.reason || "",
+        });
 
       case "markProcessed":
         return await _rpc("mark_processed", {
@@ -2079,8 +2098,14 @@ function payoutActionCardHtml(p, canEdit) {
       ⚠️ An earlier payout this FY crossed the TDS threshold without TDS deducted. Check with finance whether this payment needs to make up the shortfall.
     </div>` : "";
 
+  const held = isHeld(p);
   let footer;
-  if (canEdit) {
+  if (held) {
+    footer = `${breakdownHtml}<div style="margin:12px 18px 16px;padding:10px 14px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;font-size:13px;color:#9a3412;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div><strong>On hold</strong> — this payout cannot be processed until the hold is released.${p.holdReason ? ` Reason: ${escHtml(p.holdReason)}` : ""}</div>
+      ${ROLE === "manager" ? `<button class="btn-row" onclick="openHoldModal('${p.partnerId}')">Release hold</button>` : ""}
+    </div>`;
+  } else if (canEdit) {
     footer = `
       ${breakdownHtml}
       ${warningHtml}
@@ -2121,7 +2146,7 @@ function payoutActionCardHtml(p, canEdit) {
       </div>
       <div class="ac-right">
         <div class="ac-amount">${fmtINR(expectedNet)}</div>
-        <span class="status-pill ${pillClass}">${pillLabel}</span>
+        <span class="status-pill ${held ? "pill-hold" : pillClass}">${held ? "On hold" : pillLabel}</span>
       </div>
     </div>
     ${footer}
@@ -2295,6 +2320,11 @@ function renderAction() {
 }
 
 async function submitProcessed(key) {
+  const heldCheck = ALL_PAYOUTS.find(p => p.key === key);
+  if (heldCheck && isHeld(heldCheck)) {
+    showToast("This deal is on hold. Release the hold before processing.", "error");
+    return;
+  }
   const txnInput = document.getElementById("txn-" + key);
   const noteInput = document.getElementById("note-" + key);
   const paidInput = document.getElementById("paid-" + key);
@@ -2444,7 +2474,7 @@ function renderAll() {
     const netCell = led ? fmtINR(led.netPayout) : fmtINR(p.amount);
     const processedCell = led ? processedCellHtml(led) : `<span style="color:#ccc;font-size:12px">—</span>`;
     let action = "";
-    if ((s === "overdue" || s === "due") && (ROLE === "manager")) {
+    if ((s === "overdue" || s === "due") && (ROLE === "manager") && !isHeld(p)) {
       action = `<button class="btn-row" style="color:var(--blue);border-color:var(--border)" onclick="switchTab('action');setTimeout(()=>{const el=document.getElementById('txn-${p.key}');if(el){el.scrollIntoView({behavior:'smooth',block:'center'});el.focus();}},200)">Process →</button>`;
     }
     return `<tr>
@@ -2454,7 +2484,7 @@ function renderAll() {
       <td style="text-align:right"><div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px"><span style="font-weight:600">${fmtINR(p.amount)}</span>${p.includesPrincipal ? `<span style="font-size:9px;font-weight:700;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:4px;padding:1px 6px">+Principal</span>` : ""}</div></td>
       <td style="text-align:center">${tdsCell}</td>
       <td style="text-align:right;font-weight:600">${netCell}</td>
-      <td><span class="status-pill ${pillMap[s]}">${pillLabel[s]}</span></td>
+      <td>${isHeld(p) ? `<span class="status-pill pill-hold" title="${escHtml(p.holdReason)}">On hold</span>` : `<span class="status-pill ${pillMap[s]}">${pillLabel[s]}</span>`}</td>
       <td style="text-align:right">${processedCell}</td>
       <td>${txn}</td>
       <td>${processedOn}</td>
@@ -2462,6 +2492,55 @@ function renderAll() {
       <td>${action}</td>
     </tr>`;
   }).join("");
+}
+
+// ── HOLD / RELEASE A DEAL (manager) ──
+function openHoldModal(partnerId) {
+  const p = ALL_PARTNERS.find(x => x.id === partnerId);
+  if (!p || ROLE !== "manager") return;
+  const releasing = !!p.onHold;
+  const old = document.getElementById("hold-modal-bg");
+  if (old) old.remove();
+  const bg = document.createElement("div");
+  bg.id = "hold-modal-bg";
+  bg.style.cssText = "position:fixed;inset:0;background:rgba(3,13,49,0.55);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px";
+  bg.innerHTML = `
+    <div style="background:#fff;border-radius:14px;max-width:440px;width:100%;padding:26px;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+      <div style="font-size:18px;font-weight:700;margin-bottom:6px">${releasing ? "Release hold" : "Hold payouts"}</div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:16px">
+        <strong style="color:var(--ink)">${escHtml(p.name)}</strong> · ${escHtml(p.afpId || p.id)}<br>
+        ${releasing ? "Payouts for this deal can be processed again." : "No payout for this deal can be processed, now or in future, until you release the hold."}
+      </div>
+      ${releasing ? "" : `<label style="display:block;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin-bottom:6px">Reason (optional)</label>
+      <input id="hold-reason" type="text" maxlength="200" placeholder="e.g. Bank details under verification" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;margin-bottom:16px">`}
+      <div id="hold-err" style="color:var(--danger);font-size:12px;min-height:16px;margin-bottom:8px"></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button id="hold-cancel" class="btn-row">Cancel</button>
+        <button id="hold-go" class="btn-process">${releasing ? "Release hold" : "Put on hold"}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bg);
+  const close = () => bg.remove();
+  bg.addEventListener("click", e => { if (e.target === bg) close(); });
+  document.getElementById("hold-cancel").onclick = close;
+  const reasonEl = document.getElementById("hold-reason");
+  if (reasonEl) reasonEl.focus();
+  document.getElementById("hold-go").onclick = async () => {
+    const btn = document.getElementById("hold-go");
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      const res = await api({ action: "setDealHold", partnerId, hold: !releasing, reason: reasonEl ? reasonEl.value.trim() : "" });
+      if (!res.ok) throw new Error(res.error || "Could not update the hold");
+      close();
+      showToast(releasing ? "Hold released" : "Deal put on hold");
+      await refreshData();
+      const open = document.getElementById("partner-modal-bg");
+      if (open && open.style.display !== "none") openPartnerModal(partnerId);
+    } catch (e) {
+      btn.disabled = false; btn.textContent = releasing ? "Release hold" : "Put on hold";
+      document.getElementById("hold-err").textContent = e.message || "Something went wrong. Please try again.";
+    }
+  };
 }
 
 // ── EXPORT (All Payouts tab) ──
@@ -2493,7 +2572,7 @@ function buildExportRows() {
     }
     return [
       p.partnerName, p.afpId || p.partnerId || "", p.payoutNum, p.totalPayouts || p.tenure,
-      fmtDate(p.dueDate), gross, tds, net, pillLabel[s], processedAmount, matches,
+      fmtDate(p.dueDate), gross, tds, net, isHeld(p) ? "On hold" : pillLabel[s], processedAmount, matches,
       p.transactionId || "", p.markedAt ? fmtDate(p.markedAt) : "", p.markedBy || "",
     ];
   });
@@ -3006,7 +3085,7 @@ function openPartnerModal(partnerId) {
 
   document.getElementById("modal-avatar").textContent = initials(p.name);
   document.getElementById("modal-name").textContent = p.name;
-  document.getElementById("modal-meta").textContent = (p.afpId || p.id || "No AFP ID") + "  ·  Started " + fmtDate(p.investDate) + "  ·  " + p.tenure + " months · " + (p.model||"Monthly");
+  document.getElementById("modal-meta").textContent = (p.afpId || p.id || "No AFP ID") + "  ·  Started " + fmtDate(p.investDate) + "  ·  " + p.tenure + " months · " + (p.model||"Monthly") + (p.onHold ? "  ·  ON HOLD" : "");
 
   // Contact section — visible to every role
   const contactEl = document.getElementById("modal-contact");
@@ -3020,11 +3099,13 @@ function openPartnerModal(partnerId) {
     ];
     contactEl.style.display = "flex";
     contactEl.innerHTML = `
+      ${p.onHold ? `<div style="width:100%;padding:9px 12px;margin-bottom:6px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;font-size:12.5px;color:#9a3412"><strong>On hold</strong> — payouts for this deal cannot be processed.${p.holdReason ? ` Reason: ${escHtml(p.holdReason)}` : ""}${p.heldBy ? ` <span style="opacity:.8">(by ${escHtml(p.heldBy)}${p.heldAt ? ", " + fmtDate(p.heldAt) : ""})</span>` : ""}</div>` : ""}
       <div style="font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--blue);margin-bottom:2px;width:100%;display:flex;align-items:center;justify-content:space-between;gap:6px">
         <div style="display:flex;align-items:center;gap:6px">
           Partner details
         </div>
         <div style="display:flex;gap:8px">
+          ${(ROLE === "manager") ? `<button onclick="openHoldModal('${p.id}')" style="display:inline-flex;align-items:center;gap:5px;background:${p.onHold ? "#fff7ed" : "#fff"};color:${p.onHold ? "#9a3412" : "var(--ink)"};border:1.5px solid ${p.onHold ? "#fed7aa" : "var(--border)"};border-radius:7px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer">${p.onHold ? "Release hold" : "Hold payouts"}</button>` : ""}
           ${(ROLE === "manager") ? `<button onclick="openAddPartnerModal('${p.id}')" style="display:inline-flex;align-items:center;gap:5px;background:#fff;color:var(--ink);border:1.5px solid var(--border);font-size:11px;font-weight:700;text-transform:none;letter-spacing:normal;padding:6px 12px;border-radius:6px;cursor:pointer">🔄 Update Funding</button>` : ""}
         </div>
       </div>
@@ -3593,6 +3674,7 @@ function refreshBulkPayoutRows() {
     if (!ifsc) problems.push("Missing IFSC");
     else if (!isValidIfsc(ifsc)) problems.push("Invalid IFSC format");
     if (!netAmount || netAmount <= 0) problems.push("Invalid amount");
+    if (partner.onHold) problems.unshift("Deal on hold");
 
     return {
       payout: p, partner, name, account, ifsc, netAmount,
@@ -4186,7 +4268,7 @@ function setUpcomingWindow(days, el) {
 function applyCustomWindow() {
   const input = document.getElementById("upcoming-custom-days");
   const days = parseInt(input?.value);
-  if (!days || days < 1 || days > 730) { if(input) input.style.borderColor="var(--danger)"; return; }
+  if (!days || days < 1 || days > 3650) { if(input) input.style.borderColor="var(--danger)"; return; }
   if(input) input.style.borderColor="var(--border)";
   UPCOMING_DAYS = days;
   _upcomingGroupOpen = {}; // reset collapse state
